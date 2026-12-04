@@ -283,6 +283,23 @@ export default class MainContextProvider extends React.Component {
       })
     }
 
+    // Merge new style attributes (e.g. { lineWidth: 2 } or { dashed: true }) into a layer's style
+    updateLayerStyle = (layerName, styleAttributes) => {
+      this.updateState({
+        ...this.state,
+        layers: {
+          ...this.state.layers,
+          [layerName]: {
+            ...this.state.layers[layerName],
+            style: {
+              ...this.state.layers[layerName].style,
+              ...styleAttributes
+            }
+          }
+        }
+      })
+    }
+
     parseStateForDownload = () => {
       const { layers, projectionAttributes, renderOptions } = this.state
 

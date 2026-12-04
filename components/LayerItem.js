@@ -15,7 +15,8 @@ export default class LayerItem extends React.Component {
       colorPickerOpen: false,
       strokePickerOpen: false,
       opacity: 100,
-      color: "#ffffff"
+      color: "#ffffff",
+      lineWidthText: null
     }
     onColorClick = (e) => {
       this.setState({ colorPickerOpen: !this.state.colorPickerOpen })
@@ -34,6 +35,22 @@ export default class LayerItem extends React.Component {
         if (onColorChange) onColorChange(getColor(color, opacity))
       })
     }
+    // Line weight is kept as text while typing so partial values like "0." or "" are allowed;
+    // it is only sent upstream once it parses to a positive number.
+    onLineWidthChange = (e) => {
+      const { onStyleChange } = this.props
+      const text = e.target.value
+      this.setState({ lineWidthText: text })
+      const value = parseFloat(text)
+      if (onStyleChange && !isNaN(value) && value > 0) onStyleChange({ lineWidth: value })
+    }
+    onLineWidthBlur = () => {
+      this.setState({ lineWidthText: null })
+    }
+    onLineStyleChange = (e) => {
+      const { onStyleChange } = this.props
+      if (onStyleChange) onStyleChange({ dashed: e.target.value === 'dashed' })
+    }
     onVisibilityClick = (e) => {
       const { visible, onVisibilityUpdate } = this.props
       if (onVisibilityUpdate) onVisibilityUpdate(!visible)
@@ -49,12 +66,38 @@ export default class LayerItem extends React.Component {
       })
     }
     render() {
-        const { visible, label, color, preserveOriginalStyle } = this.props
-        const { colorPickerOpen, opacity } = this.state
+        const { visible, label, color, preserveOriginalStyle, hasLines, lineWidth, dashed, onStyleChange } = this.props
+        const { colorPickerOpen, opacity, lineWidthText } = this.state
+        const showLineControls = hasLines && !!onStyleChange
         return (
             <div className="layer-item">
               <div className="layer-item-label">{label}</div>
               <div className="layer-item-controls">
+              { showLineControls &&
+                <div className="layer-item-line-controls">
+                  <input
+                    type="number"
+                    className="layer-item-line-width"
+                    title="Line weight (px)"
+                    aria-label={`${label} line weight`}
+                    min="0.1"
+                    step="0.25"
+                    value={lineWidthText !== null && lineWidthText !== undefined ? lineWidthText : (lineWidth || 0)}
+                    onChange={this.onLineWidthChange}
+                    onBlur={this.onLineWidthBlur}
+                  />
+                  <select
+                    className="layer-item-line-style"
+                    title="Line style"
+                    aria-label={`${label} line style`}
+                    value={dashed ? 'dashed' : 'solid'}
+                    onChange={this.onLineStyleChange}
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                  </select>
+                </div>
+              }
               { !preserveOriginalStyle && color &&
                 <div className="layer-items-control-fill" onClick={this.onColorClick} style={{ backgroundColor: color }}>
                   { colorPickerOpen && <div className="color-picker-container">

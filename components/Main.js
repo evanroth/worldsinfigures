@@ -100,7 +100,11 @@ class Main extends React.PureComponent {
     // Layer rendering
     renderMap = (canvas, bufferCanvas, withCleanSurface = false, optProjectionAttributes) => {
       const projectionAttributes = optProjectionAttributes || this.props.projectionAttributes
-      const { layers, renderOptions } = this.props  
+      const { layers } = this.props
+      // When rendering to the full-resolution export canvas, scale line weights by the same
+      // factor as the map itself, so exported lines match the on-screen preview.
+      const lineScale = (this._canvas && this._canvas.width) ? canvas.width / this._canvas.width : 1
+      const renderOptions = { ...this.props.renderOptions, lineScale }
 
       let canvasAttributes = {
         canvasWidth: canvas.width,
@@ -164,6 +168,9 @@ class Main extends React.PureComponent {
         if (downloadOptions.png) createAndDownloadImage(`${projectionId}.png`, this._exportCanvas)
         if (downloadOptions.svg) createAndDownloadSvg(`${projectionId}.svg`, this._svg)
         if (downloadOptions.config) createAndDownloadText(`${projectionId}.txt`, parseStateForDownload())
+
+        // The SVG element is shared between preview and export: restore the preview render
+        this.renderMap(this._canvas, this._canvas2, true)
     }
 
     onAnimate = async (animationOptions) => {
@@ -252,6 +259,8 @@ class Main extends React.PureComponent {
         await zip.complete(`anim-${zipName.root}-part-${zipName.index}`)
       }      
 
+      // The SVG element is shared between preview and export: restore the preview render
+      this.renderMap(this._canvas, this._canvas2, true)
       this.setState({ renderingModalOpen: false })
     }
 

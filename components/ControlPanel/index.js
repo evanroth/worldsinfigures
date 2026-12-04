@@ -53,6 +53,10 @@ class ControlPanel extends React.Component {
       const { updateLayerColor } = this.props
       updateLayerColor(layerName, newColor)      
     }
+    onLayerStyleUpdate = layerName => styleAttributes => {
+      const { updateLayerStyle } = this.props
+      updateLayerStyle(layerName, styleAttributes)
+    }
     onDownloadOptionsUpdate = optionName => event => {
       const { updateStateObject } = this.props
       updateStateObject('downloadOptions', { [optionName]: event.target.checked })
@@ -331,9 +335,13 @@ class ControlPanel extends React.Component {
                   key={`layer-${k}`}
                   visible={l.visible}
                   color={l.style && l.style.color}     
-                  preserveOriginalStyle={l.preserveOriginalStyle}                                                         
+                  preserveOriginalStyle={l.preserveOriginalStyle}
+                  hasLines={!(l.style && l.style.fillMode)}
+                  lineWidth={l.style && l.style.lineWidth}
+                  dashed={!!(l.style && l.style.dashed)}
                   onVisibilityUpdate={this.onLayerToggleUpdate(k)}
                   onColorChange={this.onLayerColorUpdate(k)}
+                  onStyleChange={this.onLayerStyleUpdate(k)}
                   label={l.displayName}
                 />
               )
@@ -484,6 +492,7 @@ export default withMainContext((context, props) => ({
     updateStateObject: context.action.updateStateObject,
     updateLayerVisibility: context.action.updateLayerVisibility,
     updateLayerColor: context.action.updateLayerColor,
+    updateLayerStyle: context.action.updateLayerStyle,
     updateCanvasRatioLocked: context.action.updateCanvasRatioLocked,
     updateCanvasWidth: context.action.updateCanvasWidth,
     updateCanvasHeight: context.action.updateCanvasHeight,

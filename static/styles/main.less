@@ -165,9 +165,41 @@ a {
     border: 1px solid rgba(0, 0, 0, 0.2);
     font-size: 9pt;    
 
+    .layer-item-label {
+        margin-right: 6px;
+    }
+
     .layer-item-controls {
         display: flex;
         flex-direction: row;
+
+        align-items: center;
+
+        .layer-item-line-controls {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            margin-right: 2px;
+
+            input, select {
+                font-size: 8pt;
+                height: 20px;
+                box-sizing: border-box;
+                border: 1px solid rgba(0, 0, 0, 0.3);
+                border-radius: 2px;
+                background-color: white;
+            }
+
+            .layer-item-line-width {
+                width: 44px;
+                padding: 0 2px;
+                margin-right: 3px;
+            }
+
+            .layer-item-line-style {
+                padding: 0 1px;
+            }
+        }
 
         .layer-items-controls-visibility {
             cursor: pointer;

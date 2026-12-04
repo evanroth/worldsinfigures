@@ -45,8 +45,19 @@ export const projectImageData = (sourceData, projection, context, canvasWidth, c
     return target
 }
 
+// Dash pattern grows with the line weight so thick dashed lines don't turn into dots.
+// At the default weight of 0.5 this gives the original 2px / 2px pattern.
+export const getDashPattern = (lineWidth, lineScale = 1) => {
+  const dash = Math.max(2, lineWidth * 3) * lineScale
+  const gap = Math.max(2, lineWidth * 2) * lineScale
+  return [dash, gap]
+}
+
 export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, preserveOriginalStyle) => {
-  const { lineWidth = 0, color = 'black', fillMode = false, dashed = false } = options
+  const { color = 'black', fillMode = false, dashed = false, lineScale = 1 } = options
+  const baseLineWidth = options.lineWidth || 0
+  const lineWidth = baseLineWidth * lineScale
+  const dashPattern = getDashPattern(baseLineWidth, lineScale)
 
   if (geoJson.features) {
     geoJson.features.forEach(feature => {
@@ -54,7 +65,7 @@ export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, prese
       context.lineWidth = lineWidth;
       context.strokeStyle = (preserveOriginalStyle && feature.properties.stroke) ? feature.properties.stroke : color;
       context.fillStyle = (preserveOriginalStyle && feature.properties.fill) ? feature.properties.fill : color;
-      if (dashed) context.setLineDash([2, 2])
+      if (dashed) context.setLineDash(dashPattern)
       context.beginPath()
       geoGenerator.context(context)(feature)
       if (preserveOriginalStyle && (feature.properties.fill || feature.properties.stroke)) {
@@ -71,7 +82,7 @@ export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, prese
     context.lineWidth = lineWidth;
     context.strokeStyle = color;
     context.fillStyle = color;
-    if (dashed) context.setLineDash([2, 2])
+    if (dashed) context.setLineDash(dashPattern)
     context.beginPath()
     geoGenerator.context(context)(geoJson)
     if (fillMode)
@@ -83,7 +94,10 @@ export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, prese
 }
 
 export const drawGeoJsonSvg = (geoJson, geoGenerator, svgId, options, preserveOriginalStyle) => {
-  const { lineWidth = 1, color = 'black', fillMode = false, dashed = false } = options
+  const { color = 'black', fillMode = false, dashed = false, lineScale = 1 } = options
+  const baseLineWidth = (options.lineWidth === undefined) ? 1 : options.lineWidth
+  const lineWidth = baseLineWidth * lineScale
+  const dashArray = dashed ? getDashPattern(baseLineWidth, lineScale).join(', ') : null
   const svg = d3.select(`#${svgId}`)
   let hexColor = (color.indexOf('rgb') == 0) ? `#${rgbToHex(color).substring(0, 6)}` : color
   let opacity = colorParse(color).alpha()
@@ -95,7 +109,7 @@ export const drawGeoJsonSvg = (geoJson, geoGenerator, svgId, options, preserveOr
         .attr("d", geoGenerator)
         .attr("fill", (preserveOriginalStyle && feature.properties.fill) ? feature.properties.fill : (fillMode ? hexColor : "none"))
         .attr("stroke", (preserveOriginalStyle && feature.properties.stroke) ? feature.properties.stroke : (fillMode ? "none" : hexColor))
-        .attr("stroke-dasharray", dashed ? "2, 2" : "")
+        .attr("stroke-dasharray", dashArray)
         .attr("stroke-width", lineWidth)
         .attr("opacity", opacity)
     })  
@@ -105,7 +119,7 @@ export const drawGeoJsonSvg = (geoJson, geoGenerator, svgId, options, preserveOr
         .attr("d", geoGenerator)
         .attr("fill", fillMode ? hexColor : "none")
         .attr("stroke", fillMode ? "none" : hexColor)
-        .attr("stroke-dasharray", dashed ? "2, 2" : "")
+        .attr("stroke-dasharray", dashArray)
         .attr("stroke-width", lineWidth)
         .attr("opacity", opacity)
   }

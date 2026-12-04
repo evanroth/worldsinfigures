@@ -41,6 +41,14 @@ export const getTiledProjections = (projectionAttributes, canvasAttributes, rend
   return { mainProjection, tiledProjections }
 }
 
+// renderOptions.lineScale is set when rendering at a different resolution than the on-screen
+// preview (e.g. exporting at 100% while the preview is at 50%), so line weights keep the same
+// proportions in the exported file as on screen.
+const getLayerDrawingOptions = (layer, renderOptions) => ({
+  ...layer.style,
+  lineScale: renderOptions.lineScale || 1
+})
+
 export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions) => {
   const { mainProjection, tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions)
 
@@ -71,7 +79,7 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
   // Draw vector layers on top of raster image
   Object.values(layers).forEach(l => {
     if (l.type != layerTypes.VECTOR || !l.visible) return
-    drawGeoJsonTiledCanvas(tiledProjections, l.geojsonObject, canvasContext, l.style, l.preserveOriginalStyle)
+    drawGeoJsonTiledCanvas(tiledProjections, l.geojsonObject, canvasContext, getLayerDrawingOptions(l, renderOptions), l.preserveOriginalStyle)
   })
 
   canvasContext.restore()
@@ -80,12 +88,15 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
 export const renderLayersToSVG = (svgId, layers, projectionAttributes, canvasAttributes, renderOptions) => {
   const { mainProjection, tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions)
 
-  // Clear SVG
-  d3.select(`#${svgId}`).selectAll('*').remove()
+  // Clear SVG, and size it to the canvas being rendered. Exports render at full resolution,
+  // so without this the exported SVG keeps the preview's width/height and crops the drawing.
+  const svg = d3.select(`#${svgId}`)
+  svg.selectAll('*').remove()
+  svg.attr('width', canvasAttributes.canvasWidth).attr('height', canvasAttributes.canvasHeight)
 
   Object.values(layers).forEach(l => {
     if (l.type != layerTypes.VECTOR) return
     if (!l.visible) return
-    drawGeoJsonTiledSVG(tiledProjections, l.geojsonObject, svgId, l.style, l.preserveOriginalStyle)
+    drawGeoJsonTiledSVG(tiledProjections, l.geojsonObject, svgId, getLayerDrawingOptions(l, renderOptions), l.preserveOriginalStyle)
   })
 }
