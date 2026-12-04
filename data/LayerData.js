@@ -1,5 +1,6 @@
 import * as d3 from 'd3'
 import * as topojson from 'topojson'
+import { assetPath } from '../modules/Paths'
 
 export const layerTypes = {
 	RASTER: 'RASTER',
@@ -10,7 +11,7 @@ export const defaultLayers = {
 	mainImage: {
 		visible: true,
 		type: layerTypes.RASTER,
-		url: '/static/images/test.png',
+		url: assetPath('/static/images/test.png'),
 		displayName: 'Image'
 	},
 	graticule: {
@@ -30,7 +31,7 @@ export const defaultLayers = {
 	tissot: {
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/tissot.topojson',
+		url: assetPath('/static/geo/tissot.topojson'),
 		jsonToGeojsonFn: (json) => topojson.feature(json, json.objects.tissot),
 		geojsonObject: null,
 		displayName: 'Tissot Indicatrices',
@@ -45,7 +46,7 @@ export const defaultLayers = {
 	worldMap: {
 		visible: true,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/world-110m.topojson',
+		url: assetPath('/static/geo/world-110m.topojson'),
 		jsonToGeojsonFn: (json) => topojson.feature(json, json.objects.land),
 		geojsonObject: null,
 		displayName: 'World Map',
@@ -60,7 +61,7 @@ export const defaultLayers = {
 	greatLakes: {
 		visible: true,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/greatlakes.geojson',
+		url: assetPath('/static/geo/greatlakes.geojson'),
 		geojsonObject: null,
 		displayName: 'Great Lakes',
 		preserveOriginalStyle: false,
@@ -74,7 +75,7 @@ export const defaultLayers = {
 	submarineCables: {
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/cable-geo.geojson',
+		url: assetPath('/static/geo/cable-geo.geojson'),
 		geojsonObject: null,
 		displayName: 'Submarine Cables',
 		preserveOriginalStyle: false,
@@ -88,7 +89,7 @@ export const defaultLayers = {
 	allRedLine: {
 		visible: true,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/all-red-line-geo.geojson',
+		url: assetPath('/static/geo/all-red-line-geo.geojson'),
 		geojsonObject: null,
 		displayName: 'All Red Line',
 		preserveOriginalStyle: false,
@@ -103,7 +104,7 @@ export const defaultLayers = {
 	Gy0lx8IQ8g: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: true,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-ver-29.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-ver-29.svg-geoEquirectangular.geojson'),
 		displayName: 'Centered Head (left)', // michele-ver-29.svg-geoEquirectangular
 		preserveOriginalStyle: false,
 		style: {
@@ -117,7 +118,7 @@ export const defaultLayers = {
 	Gy0lx8IQ8h: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: true,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-double-ver-29.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-double-ver-29.svg-geoEquirectangular.geojson'),
 		displayName: 'Centered Head x 2 (left)', // michele-double-ver-29.svg-geoEquirectangular
 		preserveOriginalStyle: false,
 		style: {
@@ -132,7 +133,7 @@ export const defaultLayers = {
 	wBKu11Jm: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-ver-29-right-facing.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-ver-29-right-facing.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'Center Head (right)', // michele-ver-29-right-facing
 		style: {
@@ -146,7 +147,7 @@ export const defaultLayers = {
 	t4E_Oi9YL6: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-double-ver-29-right-facing.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-double-ver-29-right-facing.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'Center Head X 2 (right)', // michele-double-ver-29-right-facing
 		style: {
@@ -161,7 +162,7 @@ export const defaultLayers = {
 	AqO7s4VoA: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-single-ver-29-LEFT-7.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-single-ver-29-LEFT-7.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'West Head (left)', // michele-single-ver-29-LEFT-7
 		style: {
@@ -175,7 +176,7 @@ export const defaultLayers = {
 	southFacingHead1: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/Down-Head-X-S.geojson',
+		url: assetPath('/static/geo/Down-Head-X-S.geojson'),
 		displayName: 'West Head (South Oriented) (left)', // michele-ver-29.svg-geoEquirectangular
 		preserveOriginalStyle: false,
 		style: {
@@ -189,7 +190,7 @@ export const defaultLayers = {
 	pGTjD4fL7: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-double-ver-29-LEFT-7.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-double-ver-29-LEFT-7.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'West Head x 2 (left)', // michele-double-ver-29-LEFT-7
 		style: {
@@ -203,7 +204,7 @@ export const defaultLayers = {
 	southFacingHead2: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/Down-Head.geojson',
+		url: assetPath('/static/geo/Down-Head.geojson'),
 		displayName: 'West Head (South Oriented) x 2 (left)', // michele-ver-29.svg-geoEquirectangular
 		preserveOriginalStyle: false,
 		style: {
@@ -218,7 +219,7 @@ export const defaultLayers = {
 	Aer8TGHnqG: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-single-ver-29-LEFT-7-RIGHT-FACING.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-single-ver-29-LEFT-7-RIGHT-FACING.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'West Head (right)', // michele-single-ver-29-LEFT-7-RIGHT-FACING
 		style: {
@@ -232,7 +233,7 @@ export const defaultLayers = {
 	NNWWU_VlEs: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-double-ver-29-LEFT-7-right-facing.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-double-ver-29-LEFT-7-right-facing.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'West Head x 2 (right)', // michele-double-ver-29-LEFT-7-right-facing
 		style: {
@@ -247,7 +248,7 @@ export const defaultLayers = {
 	MDnprMLBe: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-single-ver-29-RIGHT-7.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-single-ver-29-RIGHT-7.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'East Head (left)', // michele-single-ver-29-RIGHT-7
 		style: {
@@ -261,7 +262,7 @@ export const defaultLayers = {
 	JA1ETIc1g: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-double-ver-29-RIGHT-7.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-double-ver-29-RIGHT-7.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'East Head x 2 (left)', // michele-double-ver-29-RIGHT-7
 		style: {
@@ -276,7 +277,7 @@ export const defaultLayers = {
 	IOPcXaTZYO: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-single-ver-29-RIGHT-7-right-facing.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-single-ver-29-RIGHT-7-right-facing.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'East Head (right)', // michele-single-ver-29-RIGHT-7-right-facing
 		style: {
@@ -290,7 +291,7 @@ export const defaultLayers = {
 	X4bAnXcIk1: { // You can replace this ID with something legible, as long as it's different from all others in the file.
 		visible: false,
 		type: layerTypes.VECTOR,
-		url: '/static/geo/michele-double-ver-29-RIGHT-7-facing-right.svg-geoEquirectangular.geojson',
+		url: assetPath('/static/geo/michele-double-ver-29-RIGHT-7-facing-right.svg-geoEquirectangular.geojson'),
 		preserveOriginalStyle: false,
 		displayName: 'East Head x 2 (right)', // michele-double-ver-29-RIGHT-7-facing-right
 		style: {

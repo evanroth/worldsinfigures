@@ -15,6 +15,7 @@ import { createAndDownloadImage, createAndDownloadSvg, createAndDownloadText, Zi
 import ControlPanel from '../components/ControlPanel'
 import { renderLayersToCanvas, renderLayersToSVG } from './Renderer'
 import ExportDialog from './ExportDialog'
+import { assetPath } from '../modules/Paths'
 
 const FORBIDDEN_COLORS = [5, 7]
 const COLORS = [
@@ -79,7 +80,7 @@ class Main extends React.PureComponent {
     onImageRef = (i) => {
       if (!i) return
       this._image = i
-      this._image.src="/static/images/test.png" 
+      this._image.src=assetPath("/static/images/test.png") 
     }
     onImageLoad = () => { this.renderMap(this._canvas, this._canvas2, true) }
     onCanvasRef = (c) => { this._canvas = c }
@@ -196,7 +197,7 @@ class Main extends React.PureComponent {
       let allZips = []
       let zip = new Zipper()
       allZips.push(zip)
-      zip.useWorker('/static/download-worker.js')
+      zip.useWorker(assetPath('/static/download-worker.js'))
       zip.onProgress((percentage, current, total, status) => {
         console.log(`Archiving (${status}): ${percentage}% (${current} / ${total})`)
       })
@@ -243,7 +244,7 @@ class Main extends React.PureComponent {
           await zip.complete(`anim-${zipName.root}-part-${zipName.index}`)
           
           zip = new Zipper()
-          zip.useWorker('/static/download-worker.js')
+          zip.useWorker(assetPath('/static/download-worker.js'))
           zip.onProgress((percentage, current, total, status) => {
             console.log(`Archiving (${status}): ${percentage}% (${current} / ${total})`)
           })
@@ -366,7 +367,7 @@ class Main extends React.PureComponent {
 
                                   <div className="all-rendering-container checkerboard-background">
                                     <a href="https://en.wikipedia.org/wiki/Piratbyrån#Kopimi" target="__blank">                                        
-                                      <img className="kopimi-logo" src="/static/images/kopimi.png"/>
+                                      <img className="kopimi-logo" src={assetPath("/static/images/kopimi.png")}/>
                                     </a>
                                     <div className="canvas-container" {...getRootProps()}>
                                       <div className="hidden-elements">

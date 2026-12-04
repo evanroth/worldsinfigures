@@ -6,7 +6,15 @@ if (typeof require !== 'undefined') {
   require.extensions['.less'] = (file) => {}
 }
 
+// Optional sub-path to serve the site from, e.g. BASE_PATH=/software/frontier npm run export
+// When set, only the software page is exported, as the index page of that path.
+const basePath = process.env.BASE_PATH || ''
+
 module.exports = withLess({
+  basePath,
+  env: {
+    BASE_PATH: basePath
+  },
   lessLoaderOptions: {
     javascriptEnabled: true,
   },
@@ -18,6 +26,11 @@ module.exports = withLess({
     defaultPathMap,
     { dev, dir, outDir, distDir, buildId }
   ) {
+    if (basePath) {
+      return {
+        '/': { page: '/software' },
+      }
+    }
     return {
       '/': { page: '/' },
       '/software': { page: '/software' },

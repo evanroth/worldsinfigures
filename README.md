@@ -81,3 +81,20 @@ The repository uses [`React`](https://reactjs.org/) as its main javascript frame
 `next.config.js`: The configuration file for the `Next.js` framework.
 
 `package.json`: The configuration file for this as a Javascript `npm` based project. Contains `npm` dependencies and scripts.
+
+## Deploying to a sub-path (e.g. /software/frontier)
+
+The software page can be built to run under a sub-path of the site, separate from the main deployment, by setting `BASE_PATH` at build time. Only the software page is exported, as the index of that path:
+
+```sh
+rm -rf .next out
+BASE_PATH=/software/frontier npx next build
+BASE_PATH=/software/frontier npx next export
+rsync -a out/ <user>@<host>:worldsinfigures.com/software/frontier/
+ssh <user>@<host> 'cd worldsinfigures.com/software/frontier && find . -type d -exec chmod 755 {} + && find . -type f -exec chmod 644 {} +'
+```
+
+Notes:
+- Next.js 10 needs Node 16 (e.g. `npx -p node@16 node node_modules/next/dist/bin/next build`).
+- The `chmod` step matters when building from an exFAT/FAT drive: files get owner-only permissions and the web server returns 403 for them.
+- Paths to files under `/static` must go through `assetPath()` from `modules/Paths.js` so they pick up the base path.
