@@ -13,35 +13,39 @@ export const getImageData = (image, context, canvasWidth, canvasHeight) => {
     return imageData
 }
 
-export const projectImageData = (sourceData, projection, context, canvasWidth, canvasHeight) => {
-  const target = context.createImageData(canvasWidth, canvasHeight)
-  let targetData = target.data
+// Projects the equirectangular image sourceData (canvasWidth × canvasHeight pixels) as projection
+// draws it on a canvasWidth × canvasHeight canvas. With a smaller targetWidth × targetHeight, it makes
+// a lower-resolution copy of the same view instead (a draft, to be scaled up to the canvas size).
+// Each pixel samples the point under its centre, aligned the same way as at full size, so the draft
+// lines up with the full-quality image.
+export const projectImageData = (sourceData, projection, context, canvasWidth, canvasHeight, targetWidth = canvasWidth, targetHeight = canvasHeight) => {
+  const target = context.createImageData(targetWidth, targetHeight)
+  const data = target.data
+  // Target pixel (x, y) shows canvas point (x * kx + ox, y * ky + oy)
+  const kx = canvasWidth / targetWidth, ky = canvasHeight / targetHeight
+  const ox = (kx - 1) / 2, oy = (ky - 1) / 2
 
-  for (var y = 0, i = -1; y <= canvasHeight; y += 1) {
-    for (var x = 0; x <= canvasWidth; x += 1) {
-      const _x = x, _y = y
-      var p = projection.invert([_x, _y])
+  for (let y = 0, i = 0; y < targetHeight; y++) {
+    const canvasY = y * ky + oy
+    for (let x = 0; x < targetWidth; x++, i += 4) {
+      const p = projection.invert([x * kx + ox, canvasY])
       if (!p) continue
-      let λ = p[0], φ = p[1];
-
-      i = y * (canvasWidth) * 4 + x * 4 - 1
-
-      if (λ > 180 || λ < -180 || φ > 90 || φ < -90) { 
-        targetData[++i] = 242;
-        targetData[++i] = 242;
-        targetData[++i] = 252;
-        targetData[++i] = 255;  
+      const λ = p[0], φ = p[1]
+      if (λ > 180 || λ < -180 || φ > 90 || φ < -90) {
+        data[i] = 242
+        data[i + 1] = 242
+        data[i + 2] = 252
+        data[i + 3] = 255
         continue
       }
-      var q = (((90 - φ) / 180 * canvasHeight | 0) * canvasWidth + ((180 + λ) / 360 * canvasWidth | 0) << 2)
-      targetData[++i] = sourceData[q];
-      targetData[++i] = sourceData[++q];
-      targetData[++i] = sourceData[++q];
-      targetData[++i] = 255;  
+      const q = (((90 - φ) / 180 * canvasHeight | 0) * canvasWidth + ((180 + λ) / 360 * canvasWidth | 0)) << 2
+      data[i] = sourceData[q]
+      data[i + 1] = sourceData[q + 1]
+      data[i + 2] = sourceData[q + 2]
+      data[i + 3] = 255
     }
-  }        
-
-    return target
+  }
+  return target
 }
 
 // Dash pattern grows with the line weight so thick dashed lines don't turn into dots.

@@ -96,8 +96,14 @@ const createBackgroundGradient = (context, background, width, height) => {
   return gradient
 }
 
-export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions) => {
+// draft: optional { canvas, width, height }, to draw the background image at that lower resolution
+// (in that canvas) and scale it up to the target canvas, which is much quicker. Lines are always drawn
+// at full resolution.
+// Returns how long projecting the background image took, and for how many pixels (null when there
+// was no image to draw), so the caller can size its drafts.
+export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions, draft = null) => {
   const { mainProjection, tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions, getClipMargin(layers, renderOptions))
+  let rasterStats = null
 
   const canvasWidth = targetCanvas.width, canvasHeight = targetCanvas.height
   const canvasContext = targetCanvas.getContext('2d')
@@ -125,10 +131,23 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
       canvasContext.fillStyle = createBackgroundGradient(canvasContext, background, canvasWidth, canvasHeight)
       canvasContext.fillRect(0, 0, canvasWidth, canvasHeight)
     } else if (rasterData) {
-      const projectedImageData = projectImageData(rasterData, mainProjection, canvasContext, canvasWidth, canvasHeight)
-      bufferContext.clearRect(0, 0, canvasWidth, canvasHeight);
-      bufferContext.putImageData(projectedImageData, 0, 0);
-      canvasContext.drawImage(bufferCanvas, 0, 0)
+      const width = draft ? draft.width : canvasWidth
+      const height = draft ? draft.height : canvasHeight
+      const t0 = performance.now()
+      const projectedImageData = projectImageData(rasterData, mainProjection, canvasContext, canvasWidth, canvasHeight, width, height)
+      rasterStats = { ms: performance.now() - t0, pixels: width * height }
+      if (draft) {
+        // Its own canvas, sized to the draft (resizing also clears it), so scaling it up doesn't
+        // blend in pixels from beyond its edges
+        draft.canvas.width = width
+        draft.canvas.height = height
+        draft.canvas.getContext('2d').putImageData(projectedImageData, 0, 0)
+        canvasContext.drawImage(draft.canvas, 0, 0, canvasWidth, canvasHeight)
+      } else {
+        bufferContext.clearRect(0, 0, canvasWidth, canvasHeight);
+        bufferContext.putImageData(projectedImageData, 0, 0);
+        canvasContext.drawImage(bufferCanvas, 0, 0)
+      }
     }
   }
 
@@ -139,6 +158,7 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
   })
 
   canvasContext.restore()
+  return rasterStats
 }
 
 const SVG_CLIP_ID = 'wif-canvas-clip'

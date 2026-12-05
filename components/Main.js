@@ -57,6 +57,19 @@ const RESIZING = {
 const SVG_ID = 'svgProjection'
 const BORDER_HOVER_THRESHOLD = 10
 
+// While the map is being dragged (on the canvas, or with a slider), the background image is drawn at
+// a lower resolution, so the map keeps up with the mouse; lines stay sharp. The resolution is chosen
+// from how long the full-quality image took, so a draft takes about DRAFT_TARGET_MS whatever the
+// canvas size and projection. Full quality follows when the mouse button is released, or when the
+// changes pause for DRAFT_SETTLE_MS (while the button is still held, only if that's quick: up to
+// DRAFT_HELD_FULL_MAX_MS, so pausing mid-drag doesn't freeze the drag).
+const DRAFT_TARGET_MS = 35
+const DRAFT_MIN_SCALE = 0.125
+const DRAFT_MAX_SCALE = 0.8 // above this, the full-quality image is quick enough on its own
+const DRAFT_BURST_MS = 250 // a change this soon after the previous one is part of a drag (e.g. arrow keys held on a slider)
+const DRAFT_SETTLE_MS = 150
+const DRAFT_HELD_FULL_MAX_MS = 250
+
 class Main extends React.PureComponent {
     state = {
       isCanvasResizing: RESIZING.NO,
@@ -76,6 +89,14 @@ class Main extends React.PureComponent {
       this._imageVersion = 0
       this._rasterCache = null
       this._renderFrame = null
+      // Drafts while dragging (see DRAFT_TARGET_MS)
+      this._pointerHeld = false
+      this._lastChangeAt = -Infinity
+      this._draftWanted = false
+      this._draftShown = false
+      this._settleTimer = null
+      this._rasterMsPerPixel = null
+      this._draftCanvas = null
     }
 
     // Callbacks for when DOM objects are created
@@ -86,7 +107,7 @@ class Main extends React.PureComponent {
     }
     onImageLoad = () => {
       this._imageVersion++
-      this.requestPreviewRender()
+      this.scheduleRender(false)
     }
     onCanvasRef = (c) => { this._canvas = c }
     onSecondaryCanvasRef = (c) => { this._canvas2 = c }
@@ -114,9 +135,23 @@ class Main extends React.PureComponent {
       return data
     }
 
+    // The resolution for a draft of the preview's background image, as a fraction of the canvas
+    // size, or null when a draft isn't needed (or nothing has been measured yet)
+    getDraftSize = (width, height) => {
+      if (!this._rasterMsPerPixel) return null
+      const fullMs = this._rasterMsPerPixel * width * height
+      const scale = Math.sqrt(DRAFT_TARGET_MS / fullMs)
+      if (scale > DRAFT_MAX_SCALE) return null
+      // In steps of 5%, so the sharpness doesn't flicker from one frame to the next
+      const stepped = Math.max(DRAFT_MIN_SCALE, Math.round(scale * 20) / 20)
+      if (!this._draftCanvas) this._draftCanvas = document.createElement('canvas')
+      return { canvas: this._draftCanvas, width: Math.max(1, Math.round(width * stepped)), height: Math.max(1, Math.round(height * stepped)) }
+    }
+
     // Layer rendering. withSvg: also draw the SVG version, which is only needed when exporting (or
-    // when the SVG renderer is the one on screen).
-    renderMap = (canvas, bufferCanvas, { projectionAttributes: optProjectionAttributes, withSvg = false } = {}) => {
+    // when the SVG renderer is the one on screen). draft: for the preview, draw the background image
+    // at a lower resolution if that's worth it. Returns whether it did.
+    renderMap = (canvas, bufferCanvas, { projectionAttributes: optProjectionAttributes, withSvg = false, draft = false } = {}) => {
       const projectionAttributes = optProjectionAttributes || this.props.projectionAttributes
       const { layers, backgroundOptions } = this.props
       const isPreview = (canvas === this._canvas)
@@ -135,13 +170,20 @@ class Main extends React.PureComponent {
       // Canvas rendering. The image's pixels are only needed when it is the background.
       const usesImage = layers.mainImage && layers.mainImage.visible && (!backgroundOptions || !backgroundOptions.mode || backgroundOptions.mode == 'image')
       const rasterData = usesImage ? this.getRasterData(bufferCanvas, canvas.width, canvas.height, isPreview) : null
-      renderLayersToCanvas(canvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions)
+      const draftSize = (draft && isPreview && rasterData) ? this.getDraftSize(canvas.width, canvas.height) : null
+      const rasterStats = renderLayersToCanvas(canvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions, draftSize)
+      // How long the image takes per pixel with the current projection, smoothed over a few redraws
+      if (isPreview && rasterStats && rasterStats.pixels) {
+        const msPerPixel = rasterStats.ms / rasterStats.pixels
+        this._rasterMsPerPixel = this._rasterMsPerPixel ? this._rasterMsPerPixel * 0.6 + msPerPixel * 0.4 : msPerPixel
+      }
 
       // SVG rendering. When exporting, the buffer canvas holds the projected image, which is
       // embedded in the SVG so it matches the PNG.
       if (withSvg) {
         renderLayersToSVG(SVG_ID, layers, projectionAttributes, canvasAttributes, renderOptions, isPreview ? null : bufferCanvas)
       }
+      return !!draftSize
     }
 
     // Redraw the preview at most once per screen refresh, with the latest settings. Updates often
@@ -152,23 +194,69 @@ class Main extends React.PureComponent {
       this._renderFrame = requestAnimationFrame(() => {
         this._renderFrame = null
         if (!this._canvas || !this.props.ready) return
-        this.renderMap(this._canvas, this._canvas2, { withSvg: this.props.renderer == RENDERERS.svg })
+        clearTimeout(this._settleTimer)
+        this._draftShown = this.renderMap(this._canvas, this._canvas2, { withSvg: this.props.renderer == RENDERERS.svg, draft: this._draftWanted })
+        if (this._draftShown) this._settleTimer = setTimeout(this.onDraftSettled, DRAFT_SETTLE_MS)
       })
+    }
+
+    // Called for every change that needs a redraw. A change while a mouse button is held, or right
+    // after another change, is part of a drag: it is drawn as a draft.
+    // canDraft: false for changes that aren't part of a drag (e.g. a new image has loaded)
+    scheduleRender = (canDraft = true) => {
+      const now = performance.now()
+      this._draftWanted = canDraft && (this._pointerHeld || (now - this._lastChangeAt < DRAFT_BURST_MS))
+      this._lastChangeAt = now
+      this.requestPreviewRender()
+    }
+
+    renderFullQuality = () => {
+      if (!this._draftShown) return
+      this._draftWanted = false
+      this.requestPreviewRender()
+    }
+
+    // No changes for DRAFT_SETTLE_MS after a draft
+    onDraftSettled = () => {
+      if (this._pointerHeld && this._canvas && this._rasterMsPerPixel * this._canvas.width * this._canvas.height > DRAFT_HELD_FULL_MAX_MS) return
+      this.renderFullQuality()
+    }
+
+    // Mouse buttons (and touches) are followed on the whole window, in the capture phase so this
+    // runs before any other handler: a slider or the map may be dragged and released anywhere.
+    onWindowPointerDown = (evt) => {
+      if (evt.button === 0) this._pointerHeld = true
+    }
+    onWindowPointerUp = () => {
+      if (!this._pointerHeld) return
+      this._pointerHeld = false
+      // The drag is over: what comes next (e.g. the map's final position) is drawn at full quality
+      this._lastChangeAt = -Infinity
+      this.renderFullQuality()
     }
 
     componentDidMount() {
         const { loadLayers } = this.props
         loadLayers()
+        window.addEventListener('pointerdown', this.onWindowPointerDown, true)
+        window.addEventListener('pointerup', this.onWindowPointerUp, true)
+        window.addEventListener('pointercancel', this.onWindowPointerUp, true)
+        window.addEventListener('blur', this.onWindowPointerUp)
     }
     componentWillUnmount() {
       if (this._renderFrame) cancelAnimationFrame(this._renderFrame)
+      clearTimeout(this._settleTimer)
+      window.removeEventListener('pointerdown', this.onWindowPointerDown, true)
+      window.removeEventListener('pointerup', this.onWindowPointerUp, true)
+      window.removeEventListener('pointercancel', this.onWindowPointerUp, true)
+      window.removeEventListener('blur', this.onWindowPointerUp)
     }
     componentDidUpdate(oldProps) {
       if (!this.props.ready) return
       // Settings are replaced (never changed in place) when they change, so comparing references is
       // enough, and much cheaper than comparing contents (which walked every coordinate of every layer)
       const renderRelatedProps = ['projectionAttributes', 'renderOptions', 'backgroundOptions', 'layers', 'canvasAttributes', 'renderer', 'ready']
-      if (renderRelatedProps.some(p => this.props[p] !== oldProps[p])) this.requestPreviewRender()
+      if (renderRelatedProps.some(p => this.props[p] !== oldProps[p])) this.scheduleRender()
     }
 
     // Image downloading
@@ -193,7 +281,7 @@ class Main extends React.PureComponent {
     // renderer: then redraw the preview into it after an export. Otherwise empty it, so it doesn't
     // keep the exported drawing (and its embedded image) in memory.
     restorePreviewSvg = () => {
-      if (this.props.renderer == RENDERERS.svg) this.requestPreviewRender()
+      if (this.props.renderer == RENDERERS.svg) this.scheduleRender()
       else if (this._svg) this._svg.textContent = ''
     }
 
@@ -319,7 +407,7 @@ class Main extends React.PureComponent {
         this.canvasTranslate.dx += (evt.clientX - this.lastCanvasTouch.x) / el.clientWidth * 50
         this.canvasTranslate.dy += (evt.clientY - this.lastCanvasTouch.y) / el.clientHeight * 50
         this.lastCanvasTouch = { x: evt.clientX, y: evt.clientY }
-        this.requestPreviewRender()
+        this.scheduleRender()
     }
 
     // Also used when the pointer capture is lost (e.g. the window loses focus mid-drag)
