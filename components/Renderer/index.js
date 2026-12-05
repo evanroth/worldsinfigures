@@ -1,7 +1,12 @@
 import * as d3 from 'd3'
 import { layerTypes } from '../../data/LayerData'
 import { projectionsList, projectionsMap } from '../../modules/Projections'
-import { projectImageData, drawGeoJsonTiledCanvas, drawGeoJsonTiledSVG, getSvgPaint } from './RenderHelper'
+import { drawGeoJsonTiledCanvas, drawGeoJsonTiledSVG, getSvgPaint } from './RenderHelper'
+import { projectImageData } from './ProjectImage'
+
+// Draw the background image on a grid of exact points with interpolation in between: about twice as
+// fast, within a quarter of an image pixel (see ProjectImage.js). false: every pixel worked out exactly.
+const IMAGE_GRID = true
 
 // clipMargin: when given, projected geometry is cut off that many pixels outside the canvas.
 // Without it, paths run far past the canvas edges (to huge coordinates for some projections),
@@ -133,8 +138,15 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
     } else if (rasterData) {
       const width = draft ? draft.width : canvasWidth
       const height = draft ? draft.height : canvasHeight
+      // The image fills the map's outline; with vector tiling, each copy of the map (unless the canvas
+      // is clipped to the main one anyway). Where copies overlap, the one listed first shows: the
+      // main one, then those beside it.
+      const clipped = !!renderOptions.clipToEarthBounds
+      const imageProjections = (renderOptions.tileVectors && !clipped)
+        ? [...tiledProjections].sort((a, b) => (Math.abs(a.offsetX) + Math.abs(a.offsetY)) - (Math.abs(b.offsetX) + Math.abs(b.offsetY))).map(t => t.p)
+        : [mainProjection]
       const t0 = performance.now()
-      const projectedImageData = projectImageData(rasterData, mainProjection, canvasContext, canvasWidth, canvasHeight, width, height)
+      const projectedImageData = projectImageData(rasterData, imageProjections, canvasContext, canvasWidth, canvasHeight, width, height, { exact: !IMAGE_GRID, canvasClipped: clipped })
       rasterStats = { ms: performance.now() - t0, pixels: width * height }
       if (draft) {
         // Its own canvas, sized to the draft (resizing also clears it), so scaling it up doesn't

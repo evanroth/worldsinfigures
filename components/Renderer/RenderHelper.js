@@ -13,41 +13,6 @@ export const getImageData = (image, context, canvasWidth, canvasHeight) => {
     return imageData
 }
 
-// Projects the equirectangular image sourceData (canvasWidth × canvasHeight pixels) as projection
-// draws it on a canvasWidth × canvasHeight canvas. With a smaller targetWidth × targetHeight, it makes
-// a lower-resolution copy of the same view instead (a draft, to be scaled up to the canvas size).
-// Each pixel samples the point under its centre, aligned the same way as at full size, so the draft
-// lines up with the full-quality image.
-export const projectImageData = (sourceData, projection, context, canvasWidth, canvasHeight, targetWidth = canvasWidth, targetHeight = canvasHeight) => {
-  const target = context.createImageData(targetWidth, targetHeight)
-  const data = target.data
-  // Target pixel (x, y) shows canvas point (x * kx + ox, y * ky + oy)
-  const kx = canvasWidth / targetWidth, ky = canvasHeight / targetHeight
-  const ox = (kx - 1) / 2, oy = (ky - 1) / 2
-
-  for (let y = 0, i = 0; y < targetHeight; y++) {
-    const canvasY = y * ky + oy
-    for (let x = 0; x < targetWidth; x++, i += 4) {
-      const p = projection.invert([x * kx + ox, canvasY])
-      if (!p) continue
-      const λ = p[0], φ = p[1]
-      if (λ > 180 || λ < -180 || φ > 90 || φ < -90) {
-        data[i] = 242
-        data[i + 1] = 242
-        data[i + 2] = 252
-        data[i + 3] = 255
-        continue
-      }
-      const q = (((90 - φ) / 180 * canvasHeight | 0) * canvasWidth + ((180 + λ) / 360 * canvasWidth | 0)) << 2
-      data[i] = sourceData[q]
-      data[i + 1] = sourceData[q + 1]
-      data[i + 2] = sourceData[q + 2]
-      data[i + 3] = 255
-    }
-  }
-  return target
-}
-
 // Dash pattern grows with the line weight so thick dashed lines don't turn into dots.
 // At the default weight of 0.5 this gives the original 2px / 2px pattern.
 export const getDashPattern = (lineWidth, lineScale = 1) => {
