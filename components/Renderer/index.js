@@ -74,10 +74,13 @@ const getLayerDrawingOptions = (layer, renderOptions) => ({
 // How far outside the canvas geometry is kept. Clipping a shape adds edges along the clip
 // rectangle; keeping that rectangle a few line widths outside the canvas keeps those edges
 // (and their miter joins) out of sight, so clipping never shows up in the image.
+// The vector layers to draw: switched on, and loaded (a layer is loaded when first switched on)
+const isDrawnVectorLayer = (l) => l.type == layerTypes.VECTOR && l.visible && !!l.geojsonObject
+
 const getClipMargin = (layers, renderOptions) => {
   const lineScale = renderOptions.lineScale || 1
   const maxLineWidth = Object.values(layers).reduce((acc, l) => {
-    if (l.type != layerTypes.VECTOR || !l.visible) return acc
+    if (!isDrawnVectorLayer(l)) return acc
     return Math.max(acc, ((l.style && l.style.lineWidth) || 1) * lineScale)
   }, 1)
   return Math.ceil(maxLineWidth * 6) + 2
@@ -168,7 +171,7 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
   // Draw vector layers on top of raster image, kept on the map (see MapArea.js). When clipping to the
   // Earth bounds the canvas is already clipped to it, but lines are still cut as in the SVG: cutting a
   // dashed line restarts its dashes, which would otherwise not line up with the SVG's.
-  const vectorLayers = Object.values(layers).filter(l => l.type == layerTypes.VECTOR && l.visible)
+  const vectorLayers = Object.values(layers).filter(isDrawnVectorLayer)
   // One area per copy of the map (with tiling)
   const mapAreas = vectorLayers.length ? getMapAreas(tiledProjections.map(t => t.p), canvasWidth, canvasHeight, clipMargin) : null
   if (mapAreas) mapAreas.forEach(area => { if (area) area.clipFills = !renderOptions.clipToEarthBounds })
@@ -279,7 +282,7 @@ export const renderLayersToSVG = (svgId, layers, projectionAttributes, canvasAtt
   // Lines and shapes are kept on the map, as on the canvas (see MapArea.js). Lines are cut, so the
   // file holds no stray pieces even where they would be hidden; filled shapes that reach outside
   // the map are clipped to its outline (unless everything is clipped to the globe already).
-  const vectorLayers = Object.keys(layers).filter(k => layers[k].type == layerTypes.VECTOR && layers[k].visible)
+  const vectorLayers = Object.keys(layers).filter(k => isDrawnVectorLayer(layers[k]))
   // One area per copy of the map (with tiling), each with its own outline for clipping
   const mapAreas = vectorLayers.length ? getMapAreas(tiledProjections.map(t => t.p), width, height, clipMargin) : null
   if (mapAreas) mapAreas.forEach((area, i) => {

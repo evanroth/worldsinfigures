@@ -130,38 +130,61 @@ export default class MainContextProvider extends React.Component {
 
     // Loading raster and vector data. All files are requested at once: one after the other, each
     // waited for a full round trip to the server before the next was asked for.
-    loadLayers = async () => {
-      const loadedLayers = { ...defaultLayers } //cloneDeep(this.state.layers)
-
-      const loadVectorLayer = async (key) => {
-        const l = loadedLayers[key]
-        if (l.generatorFunction) {
-          l.geojsonObject = l.generatorFunction()
-        } else {
-          let loadedJson
-          try {
-            loadedJson = await d3.json(l.url)
-          } catch (e) {
-            console.error('Caught an error in loading JSON: ', l.url)
-            console.error('Corresponding layer will not be shown.')
-            console.error(e)
-            return false
-          }
-          l.geojsonObject = l.jsonToGeojsonFn ? l.jsonToGeojsonFn(loadedJson) : loadedJson
-        }
-        if (l.duplicateHemispheres) {
-          l.geojsonObject = duplicateOnHemispheres(l.geojsonObject)
-        }
-        return true
+    // A vector layer's shapes, from its file (or generated). Throws if the file can't be loaded.
+    loadLayerData = async (layer) => {
+      let geojsonObject
+      if (layer.generatorFunction) {
+        geojsonObject = layer.generatorFunction()
+      } else {
+        const loadedJson = await d3.json(layer.url)
+        geojsonObject = layer.jsonToGeojsonFn ? layer.jsonToGeojsonFn(loadedJson) : loadedJson
       }
+      return layer.duplicateHemispheres ? duplicateOnHemispheres(geojsonObject) : geojsonObject
+    }
 
-      const vectorKeys = Object.keys(loadedLayers).filter(k => loadedLayers[k].type === layerTypes.VECTOR)
-      const loaded = await Promise.all(vectorKeys.map(loadVectorLayer))
-      vectorKeys.forEach((k, i) => {
-        if (!loaded[i]) delete loadedLayers[k]
-      })
+    // Only the layers that are switched on are loaded at first (the others make up most of the data,
+    // and the first drawing waited for all of them); the others are loaded when switched on.
+    loadLayers = async () => {
+      const loadedLayers = { ...defaultLayers }
+      const vectorKeys = Object.keys(loadedLayers).filter(k => loadedLayers[k].type === layerTypes.VECTOR && loadedLayers[k].visible)
+      await Promise.all(vectorKeys.map(async (key) => {
+        try {
+          loadedLayers[key] = { ...loadedLayers[key], geojsonObject: await this.loadLayerData(loadedLayers[key]) }
+        } catch (e) {
+          console.error('Could not load the layer data, the layer will not be shown:', loadedLayers[key].url, e)
+          delete loadedLayers[key]
+        }
+      }))
       this.updateState({ layers: loadedLayers, ready: true })
     }
+
+    // Switching on a layer that hasn't been loaded yet: it shows once its data has arrived. If that
+    // fails, it is switched off again.
+    loadLayerWhenShown = async (layerName) => {
+      const layer = this.state.layers[layerName]
+      if (!layer || layer.type !== layerTypes.VECTOR || layer.geojsonObject || this._layersLoading.has(layerName)) return
+      this._layersLoading.add(layerName)
+      let geojsonObject = null, error = null
+      try {
+        geojsonObject = await this.loadLayerData(layer)
+      } catch (e) {
+        error = e
+      }
+      this._layersLoading.delete(layerName)
+      const current = this.state.layers[layerName]
+      if (!current) return
+      if (error) {
+        console.error('Could not load the layer data:', layer.url, error)
+        window.alert(`The layer "${layer.displayName || layerName}" could not be loaded.`)
+      }
+      this.updateState({
+        layers: {
+          ...this.state.layers,
+          [layerName]: error ? { ...current, visible: false } : { ...current, geojsonObject }
+        }
+      })
+    }
+    _layersLoading = new Set()
 
     addLayer = (name, layerType, geojson) => {
       const layer = {
@@ -278,6 +301,7 @@ export default class MainContextProvider extends React.Component {
           }
         }
       })
+      if (visible) this.loadLayerWhenShown(layerName)
     }
 
     updateLayerColor = (layerName, color) => {
