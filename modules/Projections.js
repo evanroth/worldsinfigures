@@ -1,6 +1,7 @@
 import * as d3GeoProjection from "d3-geo-projection"
 import * as d3 from 'd3'
 import { getFlagEmojiForProjection, getGenderEmojiForProjection, getYearForProjection } from './ProjectionsMetadata'
+import { projectionFixes } from './ProjectionFixes'
 
 const getProjectionDisplayNameFromKey = (k) => {
     return k.substring(3).split("").reduce((acc, val, index) => {
@@ -61,7 +62,7 @@ export const projectionsList = viableProjectionIds.map(p => {
         flagEmoji: getFlagEmojiForProjection(displayName),
         genderEmoji: getGenderEmojiForProjection(displayName),
         year: getYearForProjection(displayName),        
-        fn: d3GeoProjection[p] || d3[p]
+        fn: projectionFixes[p] || d3GeoProjection[p] || d3[p] // a few with their inverse fixed (see ProjectionFixes.js)
     }
 })
 
