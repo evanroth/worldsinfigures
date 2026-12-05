@@ -1,0 +1,9 @@
+# Compress the map data files. The server already compresses HTML and JavaScript, but sent the
+# GeoJSON/TopoJSON files uncompressed; they shrink several times over.
+AddType application/geo+json .geojson
+AddType application/json .topojson
+<IfModule mod_deflate.c>
+  <IfModule mod_filter.c>
+    AddOutputFilterByType DEFLATE application/geo+json application/json
+  </IfModule>
+</IfModule>
