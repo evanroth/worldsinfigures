@@ -1,6 +1,5 @@
 import * as d3 from 'd3'
 import cloneDeep from 'clone-deep'
-import rgbToHex from 'rgb-hex'
 import colorParse from 'color'
 
 export const getImageData = (image, context, canvasWidth, canvasHeight) => {
@@ -93,35 +92,64 @@ export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, prese
   }
 }
 
-export const drawGeoJsonSvg = (geoJson, geoGenerator, svgId, options, preserveOriginalStyle) => {
+// SVG paints are written as a 6-digit hex color plus a separate opacity: rgba() and 8-digit hex
+// colors work in browsers but are not reliably read by editors like Illustrator.
+export const getSvgPaint = (color) => {
+  if (!color || color == 'none') return null
+  try {
+    const parsed = colorParse(color)
+    return { paint: parsed.hex(), opacity: parsed.alpha() }
+  } catch (e) {
+    return { paint: color, opacity: 1 }
+  }
+}
+
+// Mirrors drawGeoJsonCanvas, so the exported SVG looks like the exported PNG.
+// target is either the id of an <svg> element or a d3 selection (e.g. a layer's <g>) to draw into.
+export const drawGeoJsonSvg = (geoJson, geoGenerator, target, options, preserveOriginalStyle) => {
   const { color = 'black', fillMode = false, dashed = false, lineScale = 1 } = options
-  const baseLineWidth = (options.lineWidth === undefined) ? 1 : options.lineWidth
-  const lineWidth = baseLineWidth * lineScale
-  const dashArray = dashed ? getDashPattern(baseLineWidth, lineScale).join(', ') : null
-  const svg = d3.select(`#${svgId}`)
-  let hexColor = (color.indexOf('rgb') == 0) ? `#${rgbToHex(color).substring(0, 6)}` : color
-  let opacity = colorParse(color).alpha()
+  const baseLineWidth = options.lineWidth || 0
+  // Canvas ignores a line width of 0 and keeps its default of 1
+  const lineWidth = (baseLineWidth * lineScale) || 1
+  const dashArray = dashed ? getDashPattern(baseLineWidth, lineScale).join(' ') : null
+  const parent = (typeof target === 'string') ? d3.select(`#${target}`) : target
+  const layerPaint = getSvgPaint(color)
+
+  const appendPath = (object, fill, stroke) => {
+    if (!fill && !stroke) return
+    const d = geoGenerator(object)
+    // Skip shapes that are entirely outside the visible area
+    if (!d) return
+    parent.append('path')
+      // A thousandth of a pixel is plenty: the full precision only makes files bigger
+      .attr('d', d.replace(/(\.\d{3})\d+/g, '$1'))
+      .attr('fill', fill ? fill.paint : 'none')
+      .attr('fill-opacity', (fill && fill.opacity < 1) ? fill.opacity : null)
+      .attr('stroke', stroke ? stroke.paint : 'none')
+      .attr('stroke-opacity', (stroke && stroke.opacity < 1) ? stroke.opacity : null)
+      .attr('stroke-width', stroke ? lineWidth : null)
+      .attr('stroke-dasharray', stroke ? dashArray : null)
+      // Canvas' default miter limit is 10, SVG's is 4: match the canvas so sharp corners look the same
+      .attr('stroke-miterlimit', stroke ? 10 : null)
+  }
+
+  const drawObject = (object, properties) => {
+    const props = properties || {}
+    if (preserveOriginalStyle && (props.fill || props.stroke)) {
+      const fill = props.fill != 'none' ? getSvgPaint(props.fill) : null
+      const stroke = props.stroke != 'none' ? getSvgPaint(props.stroke) : null
+      appendPath(object, fill, stroke)
+    } else if (fillMode) {
+      appendPath(object, layerPaint, null)
+    } else {
+      appendPath(object, null, layerPaint)
+    }
+  }
 
   if (geoJson.features) {
-    geoJson.features.forEach(feature => {
-      svg.append('path')
-        .datum(feature)
-        .attr("d", geoGenerator)
-        .attr("fill", (preserveOriginalStyle && feature.properties.fill) ? feature.properties.fill : (fillMode ? hexColor : "none"))
-        .attr("stroke", (preserveOriginalStyle && feature.properties.stroke) ? feature.properties.stroke : (fillMode ? "none" : hexColor))
-        .attr("stroke-dasharray", dashArray)
-        .attr("stroke-width", lineWidth)
-        .attr("opacity", opacity)
-    })  
+    geoJson.features.forEach(feature => drawObject(feature, feature.properties))
   } else {
-    svg.append('path')
-        .datum(geoJson)
-        .attr("d", geoGenerator)
-        .attr("fill", fillMode ? hexColor : "none")
-        .attr("stroke", fillMode ? "none" : hexColor)
-        .attr("stroke-dasharray", dashArray)
-        .attr("stroke-width", lineWidth)
-        .attr("opacity", opacity)
+    drawObject(geoJson, null)
   }
 }
 
@@ -134,11 +162,11 @@ export const drawGeoJsonTiledCanvas = (projections, geoJson, context, drawingOpt
   })
 }
 
-export const drawGeoJsonTiledSVG = (projections, geoJson, svgId, drawingOptions, preserveOriginalStyle) => {
+export const drawGeoJsonTiledSVG = (projections, geoJson, target, drawingOptions, preserveOriginalStyle) => {
   projections.forEach(projection => {
     const { p, offsetX, offsetY } = projection
     const newGeoJson = cloneDeep(geoJson)
     const svgGenerator = d3.geoPath().projection(p)
-    drawGeoJsonSvg(newGeoJson, svgGenerator, svgId, drawingOptions, preserveOriginalStyle)
+    drawGeoJsonSvg(newGeoJson, svgGenerator, target, drawingOptions, preserveOriginalStyle)
   })
 }

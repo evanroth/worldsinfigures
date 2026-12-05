@@ -120,8 +120,10 @@ class Main extends React.PureComponent {
       }
       renderLayersToCanvas(canvas, bufferCanvas, this.rasterData, layers, projectionAttributes, canvasAttributes, renderOptions)
 
-      // SVG rendering
-      renderLayersToSVG(SVG_ID, layers, projectionAttributes, canvasAttributes, renderOptions)
+      // SVG rendering. When exporting, the buffer canvas holds the projected image, which is
+      // embedded in the SVG so it matches the PNG.
+      const isPreview = (canvas === this._canvas)
+      renderLayersToSVG(SVG_ID, layers, projectionAttributes, canvasAttributes, renderOptions, isPreview ? null : bufferCanvas)
     }
   
     componentDidMount() {
@@ -403,7 +405,8 @@ class Main extends React.PureComponent {
                                             onMouseUp={this.onCanvasMouseUp}
                                             onMouseMove={this.onCanvasMouseMove}  
                                             version="1.1" 
-                                            xmlns="http://www.w3.org/2000/svg" >
+                                            xmlns="http://www.w3.org/2000/svg"
+                                            xmlnsXlink="http://www.w3.org/1999/xlink" >
                                           </svg>
                                         </div>
                                         

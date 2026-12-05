@@ -29,8 +29,17 @@ export const createAndDownloadText = (filename, text) => {
     downloadContent(filename, href)
 }
 
+// The SVG element is part of the page: drop its CSS classes (e.g. "hidden") and its id, which mean
+// nothing outside it (Illustrator would otherwise name the layer after the id)
+const getSvgFileContent = (svgRef) => {
+    const markup = svgRef.outerHTML
+      .replace(/^<svg([^>]*?) class="[^"]*"/, '<svg$1')
+      .replace(/^<svg([^>]*?) id="[^"]*"/, '<svg$1')
+    return '<?xml version="1.0" encoding="utf-8"?>' + markup
+}
+
 export const createAndDownloadSvg = (filename, svgRef) => {
-    const data = '<?xml version="1.0" encoding="utf-8"?>' + svgRef.outerHTML        
+    const data = getSvgFileContent(svgRef)        
     var svgBlob = new Blob([data], { type:"image/svg+xml;charset=utf-8" })
     var svgUrl = URL.createObjectURL(svgBlob);
     downloadContent(filename, svgUrl)
@@ -160,7 +169,7 @@ export class Zipper {
       }
       
       if (svgRef) {
-        const data = '<?xml version="1.0" encoding="utf-8"?>' + svgRef.outerHTML;
+        const data = getSvgFileContent(svgRef);
         const svgBlob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
         const dataURL = await blobToDataURL(svgBlob);
         this._svgQueue.push({ filename, data: dataURL });
@@ -175,7 +184,7 @@ export class Zipper {
       }
       
       if (svgRef) {
-        const data = '<?xml version="1.0" encoding="utf-8"?>' + svgRef.outerHTML;
+        const data = getSvgFileContent(svgRef);
         const svgBlob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
         const dataURL = await blobToDataURL(svgBlob);
         const dataBase64 = dataURLToBase64(dataURL);
