@@ -122,41 +122,37 @@ export default class MainContextProvider extends React.Component {
       })
     }
 
-    // Loading raster and vector data
+    // Loading raster and vector data. All files are requested at once: one after the other, each
+    // waited for a full round trip to the server before the next was asked for.
     loadLayers = async () => {
-      let errorKeys = []
       const loadedLayers = { ...defaultLayers } //cloneDeep(this.state.layers)
 
-      for (let key of Object.keys(loadedLayers)) {
+      const loadVectorLayer = async (key) => {
         const l = loadedLayers[key]
-        let hasError = false
-        if (l.type === layerTypes.VECTOR) {
-          if (l.generatorFunction) {
-            l.geojsonObject = l.generatorFunction()
-          } else {
-            let loadedJson
-            try {
-              loadedJson = await d3.json(l.url)
-            } catch (e) {
-              console.error('Caught an error in loading JSON: ', l.url)
-              console.error('Corresponding layer will not be shown.')
-              console.error(e)
-              hasError = true
-              errorKeys.push(key)
-            }
-            if (!hasError)
-              l.geojsonObject = l.jsonToGeojsonFn ? l.jsonToGeojsonFn(loadedJson) : loadedJson
+        if (l.generatorFunction) {
+          l.geojsonObject = l.generatorFunction()
+        } else {
+          let loadedJson
+          try {
+            loadedJson = await d3.json(l.url)
+          } catch (e) {
+            console.error('Caught an error in loading JSON: ', l.url)
+            console.error('Corresponding layer will not be shown.')
+            console.error(e)
+            return false
           }
-          if (!hasError && l.duplicateHemispheres) {
-            l.geojsonObject = duplicateOnHemispheres(l.geojsonObject)
-          }
-        } else if (l.type === layerTypes.RASTER) {
-
+          l.geojsonObject = l.jsonToGeojsonFn ? l.jsonToGeojsonFn(loadedJson) : loadedJson
         }
+        if (l.duplicateHemispheres) {
+          l.geojsonObject = duplicateOnHemispheres(l.geojsonObject)
+        }
+        return true
       }
 
-      errorKeys.forEach(k => {
-        delete loadedLayers[k]
+      const vectorKeys = Object.keys(loadedLayers).filter(k => loadedLayers[k].type === layerTypes.VECTOR)
+      const loaded = await Promise.all(vectorKeys.map(loadVectorLayer))
+      vectorKeys.forEach((k, i) => {
+        if (!loaded[i]) delete loadedLayers[k]
       })
       this.updateState({ layers: loadedLayers, ready: true })
     }

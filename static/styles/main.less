@@ -89,6 +89,7 @@ a {
 }
 
 .svg-canvas {
+    touch-action: none;
     border: 1px solid @border-color-svg;
     background-color: rgba(52, 52, 42, 0.2);
 }
@@ -131,6 +132,8 @@ a {
         
             .main-canvas {
                 cursor: grab;
+                // Let touch drags pan the map instead of scrolling the page
+                touch-action: none;
                 border: 1px solid @border-color;
                 background-color: rgba(52, 52, 42, 0.2);
             }    

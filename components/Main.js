@@ -2,7 +2,6 @@ import React from 'react'
 import Style from '../static/styles/main.less'
 import classnames from 'classnames'
 import Dropzone from 'react-dropzone'
-import DeepDiff from 'deep-diff'
 import Modal from '@material-ui/core/Modal'
 import Backdrop from '@material-ui/core/Backdrop'
 import Fade from '@material-ui/core/Fade'
@@ -73,7 +72,10 @@ class Main extends React.PureComponent {
       this.isCanvasTouching = false
       this.lastCanvasTouch = { x: 0, y: 0 }
       this.canvasTranslate = { dx: 0, dy: 0 }
-      this.canvasTouchThrottleTime = 0
+      // Bumped whenever a new background image finishes loading, to know when to re-read its pixels
+      this._imageVersion = 0
+      this._rasterCache = null
+      this._renderFrame = null
     }
 
     // Callbacks for when DOM objects are created
@@ -82,7 +84,10 @@ class Main extends React.PureComponent {
       this._image = i
       this._image.src=assetPath("/static/images/test.png") 
     }
-    onImageLoad = () => { this.renderMap(this._canvas, this._canvas2, true) }
+    onImageLoad = () => {
+      this._imageVersion++
+      this.requestPreviewRender()
+    }
     onCanvasRef = (c) => { this._canvas = c }
     onSecondaryCanvasRef = (c) => { this._canvas2 = c }
     onExportCanvasRef = (c) => { this._exportCanvas = c }
@@ -98,10 +103,23 @@ class Main extends React.PureComponent {
     get exportCanvasWidth() { return this._exportCanvas.width }
     get exportCanvasHeight() { return this._exportCanvas.height }
 
-    // Layer rendering
-    renderMap = (canvas, bufferCanvas, withCleanSurface = false, optProjectionAttributes) => {
+    // The background image, resampled to the canvas size. Re-reading it takes a few ms, so for the
+    // preview it is kept until the image or the canvas size changes. Export sizes aren't kept, as
+    // they can be very large.
+    getRasterData = (bufferCanvas, width, height, useCache) => {
+      const c = this._rasterCache
+      if (useCache && c && c.imageVersion == this._imageVersion && c.width == width && c.height == height) return c.data
+      const data = getImageData(this._image, bufferCanvas.getContext('2d'), width, height)
+      this._rasterCache = useCache ? { imageVersion: this._imageVersion, width, height, data } : this._rasterCache
+      return data
+    }
+
+    // Layer rendering. withSvg: also draw the SVG version, which is only needed when exporting (or
+    // when the SVG renderer is the one on screen).
+    renderMap = (canvas, bufferCanvas, { projectionAttributes: optProjectionAttributes, withSvg = false } = {}) => {
       const projectionAttributes = optProjectionAttributes || this.props.projectionAttributes
       const { layers, backgroundOptions } = this.props
+      const isPreview = (canvas === this._canvas)
       // When rendering to the full-resolution export canvas, scale line weights by the same
       // factor as the map itself, so exported lines match the on-screen preview.
       const lineScale = (this._canvas && this._canvas.width) ? canvas.width / this._canvas.width : 1
@@ -110,50 +128,47 @@ class Main extends React.PureComponent {
       let canvasAttributes = {
         canvasWidth: canvas.width,
         canvasHeight: canvas.height,
-        canvasTX: this.canvasTranslate.dx,
-        canvasTY: this.canvasTranslate.dy
+        canvasTX: isPreview ? this.canvasTranslate.dx : 0,
+        canvasTY: isPreview ? this.canvasTranslate.dy : 0
       }
-    
-      // Canvas rendering
-      if (!this.rasterData || withCleanSurface) {
-        this.rasterData = getImageData(this._image, bufferCanvas.getContext('2d'), canvas.width, canvas.height)
-      }
-      renderLayersToCanvas(canvas, bufferCanvas, this.rasterData, layers, projectionAttributes, canvasAttributes, renderOptions)
+
+      // Canvas rendering. The image's pixels are only needed when it is the background.
+      const usesImage = layers.mainImage && layers.mainImage.visible && (!backgroundOptions || !backgroundOptions.mode || backgroundOptions.mode == 'image')
+      const rasterData = usesImage ? this.getRasterData(bufferCanvas, canvas.width, canvas.height, isPreview) : null
+      renderLayersToCanvas(canvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions)
 
       // SVG rendering. When exporting, the buffer canvas holds the projected image, which is
       // embedded in the SVG so it matches the PNG.
-      const isPreview = (canvas === this._canvas)
-      renderLayersToSVG(SVG_ID, layers, projectionAttributes, canvasAttributes, renderOptions, isPreview ? null : bufferCanvas)
+      if (withSvg) {
+        renderLayersToSVG(SVG_ID, layers, projectionAttributes, canvasAttributes, renderOptions, isPreview ? null : bufferCanvas)
+      }
     }
-  
+
+    // Redraw the preview at most once per screen refresh, with the latest settings. Updates often
+    // arrive faster than a redraw takes (e.g. while dragging a slider); drawing each of them in turn
+    // would leave the map lagging further and further behind.
+    requestPreviewRender = () => {
+      if (this._renderFrame) return
+      this._renderFrame = requestAnimationFrame(() => {
+        this._renderFrame = null
+        if (!this._canvas || !this.props.ready) return
+        this.renderMap(this._canvas, this._canvas2, { withSvg: this.props.renderer == RENDERERS.svg })
+      })
+    }
+
     componentDidMount() {
         const { loadLayers } = this.props
         loadLayers()
     }
-    componentDidUpdate(oldProps, oldState) {
+    componentWillUnmount() {
+      if (this._renderFrame) cancelAnimationFrame(this._renderFrame)
+    }
+    componentDidUpdate(oldProps) {
       if (!this.props.ready) return
-      const renderRelatedState = ['isCanvasResizing', 'layers']
-      const renderRelatedProps = ['projectionAttributes', 'renderOptions', 'backgroundOptions', 'layers', 'ready']
-
-      let needsReRenderState = renderRelatedState.reduce((acc, p) => {
-          let different = !!!(DeepDiff(this.state[p], oldState[p]))
-          return (acc || different)
-      }, false)
-
-      let needsReRenderProps = renderRelatedProps.reduce((acc, p) => {
-          let different = !!!(DeepDiff(this.props[p], oldProps[p]))
-          return (acc || different)
-      }, false)
-
-      let needsReRender = (needsReRenderState || needsReRenderProps)
-
-      if (needsReRender) {
-        setTimeout(() => {
-          // const withCleanSurface = (this.state.isCanvasResizing != oldState.isCanvasResizing)
-          const withCleanSurface = true
-          this.renderMap(this._canvas, this._canvas2, withCleanSurface)
-        }, 0)        
-      }
+      // Settings are replaced (never changed in place) when they change, so comparing references is
+      // enough, and much cheaper than comparing contents (which walked every coordinate of every layer)
+      const renderRelatedProps = ['projectionAttributes', 'renderOptions', 'backgroundOptions', 'layers', 'canvasAttributes', 'renderer', 'ready']
+      if (renderRelatedProps.some(p => this.props[p] !== oldProps[p])) this.requestPreviewRender()
     }
 
     // Image downloading
@@ -162,22 +177,40 @@ class Main extends React.PureComponent {
         let projAttr = { ...projectionAttributes }
         projAttr.scale *= (100 / canvasAttributes.canvasDisplayPercentage);
 
-        this.renderMap(this._exportCanvas, this._exportBufferCanvas, true, projAttr)
+        const { parseStateForDownload, downloadOptions } = this.props
+        this.renderMap(this._exportCanvas, this._exportBufferCanvas, { projectionAttributes: projAttr, withSvg: downloadOptions.svg })
 
         const uid = shortid()
-        const { parseStateForDownload } = this.props
         const projectionId = `${projectionAttributes.projection}-${uid}`
-        const { downloadOptions } = this.props
         if (downloadOptions.png) createAndDownloadImage(`${projectionId}.png`, this._exportCanvas)
         if (downloadOptions.svg) createAndDownloadSvg(`${projectionId}.svg`, this._svg)
         if (downloadOptions.config) createAndDownloadText(`${projectionId}.txt`, parseStateForDownload())
 
-        // The SVG element is shared between preview and export: restore the preview render
-        this.renderMap(this._canvas, this._canvas2, true)
+        this.restorePreviewSvg()
+    }
+
+    // The SVG element is shared between the preview and exports. It is only on screen with the SVG
+    // renderer: then redraw the preview into it after an export. Otherwise empty it, so it doesn't
+    // keep the exported drawing (and its embedded image) in memory.
+    restorePreviewSvg = () => {
+      if (this.props.renderer == RENDERERS.svg) this.requestPreviewRender()
+      else if (this._svg) this._svg.textContent = ''
+    }
+
+    createZipper = () => {
+      const zip = new Zipper()
+      zip.useWorker(assetPath('/static/download-worker.js'))
+      zip.onProgress((percentage, current, total, status) => {
+        console.log(`Archiving (${status}): ${percentage}% (${current} / ${total})`)
+      })
+      zip.onComplete(() => {
+        console.log("Archive complete")
+      })
+      return zip
     }
 
     onAnimate = async (animationOptions) => {
-      const { updateStateObject, projectionAttributes, canvasAttributes, animateOptions } = this.props
+      const { projectionAttributes, canvasAttributes, animateOptions } = this.props
       let projAttr = { ...projectionAttributes }
       projAttr.rotateX = animationOptions.x.start
       projAttr.rotateY = animationOptions.y.start
@@ -185,86 +218,62 @@ class Main extends React.PureComponent {
 
       projAttr.scale *= (100 / canvasAttributes.canvasDisplayPercentage);
       const mapping = { 'x': 'rotateX', 'y': 'rotateY', 'z': 'rotateZ' }
-      
-      let totalSteps = 0
-      if (animationOptions.x.active) totalSteps = Math.max(totalSteps, Math.ceil(animationOptions.x.total / animationOptions.x.increment))
-      if (animationOptions.y.active) totalSteps = Math.max(totalSteps, Math.ceil(animationOptions.y.total / animationOptions.y.increment))
-      if (animationOptions.z.active) totalSteps = Math.max(totalSteps, Math.ceil(animationOptions.z.total / animationOptions.z.increment))
+
+      // Every active axis turns by its increment each frame, until the axis with the most steps is done.
+      // The end angle itself isn't rendered: 0° to 360° in 5° steps gives 72 frames (0°…355°), so a
+      // looping animation doesn't show the same view twice.
+      const axes = ['x', 'y', 'z'].filter(axis => {
+        const { active, increment, total } = animationOptions[axis]
+        return active && increment && isFinite(increment) && isFinite(total)
+      })
+      const totalSteps = Math.max(1, ...axes.map(axis => Math.ceil(Math.abs(animationOptions[axis].total / animationOptions[axis].increment))))
 
       this.setState({
         renderingModalOpen: true,
+        renderingCurrentFrame: 0,
         renderingTotalFrames: totalSteps
       })
 
-      let allZips = []
-      let zip = new Zipper()
-      allZips.push(zip)
-      zip.useWorker(assetPath('/static/download-worker.js'))
-      zip.onProgress((percentage, current, total, status) => {
-        console.log(`Archiving (${status}): ${percentage}% (${current} / ${total})`)
-      })
-      zip.onComplete(() => {
-        console.log("Archive complete")
-      })      
-      let filenameIndex = 0
-      
       const zipName = {
         root: new Date().getTime(),
         index: 1
       }
+      let zip = animateOptions.exportAsZip ? this.createZipper() : null
 
-      for (let isDone = false; !isDone; isDone) {
-        isDone = true
-        this.renderMap(this._exportCanvas, this._exportBufferCanvas, true, projAttr)
-
-        if (animateOptions.exportAsZip) {
-          await zip.addImage(filenameIndex, this._exportCanvas, this._svg)
-        } else {
-          createAndDownloadImage(`${filenameIndex}.png`, this._exportCanvas)
-          createAndDownloadSvg(`${filenameIndex}.svg`, this._svg)
-        }
-
-
-        this.setState({ renderingCurrentFrame: filenameIndex + 1 })
-
-        let axes = ['x', 'y', 'z']
-        axes.forEach(axis => {
-          if (!animationOptions[axis].active) return
-          let currAttr = mapping[axis]
-          projAttr[currAttr] += animationOptions[axis].increment
-          if (projAttr[currAttr] <= animationOptions[axis].start + animationOptions[axis].total)
-            isDone = false
-        })
-
-        await sleep(0.05)
-        filenameIndex++
-        if (!animateOptions.exportAsZip) {
-          continue
-        }
-
-        if (filenameIndex % animateOptions.imagesPerArchive == 0) {
-          await zip.complete(`anim-${zipName.root}-part-${zipName.index}`)
-          
-          zip = new Zipper()
-          zip.useWorker(assetPath('/static/download-worker.js'))
-          zip.onProgress((percentage, current, total, status) => {
-            console.log(`Archiving (${status}): ${percentage}% (${current} / ${total})`)
+      try {
+        for (let frame = 0; frame < totalSteps; frame++) {
+          axes.forEach(axis => {
+            projAttr[mapping[axis]] = animationOptions[axis].start + frame * animationOptions[axis].increment
           })
-          zip.onComplete(() => {
-            console.log("Archive complete")
-          })    
-          allZips.push(zip)
-          zipName.index++
+          this.renderMap(this._exportCanvas, this._exportBufferCanvas, { projectionAttributes: projAttr, withSvg: true })
+
+          if (zip) {
+            await zip.addImage(frame, this._exportCanvas, this._svg)
+          } else {
+            createAndDownloadImage(`${frame}.png`, this._exportCanvas)
+            createAndDownloadSvg(`${frame}.svg`, this._svg)
+          }
+
+          this.setState({ renderingCurrentFrame: frame + 1 })
+          await sleep(0.05)
+
+          // Start a new archive every imagesPerArchive frames (but never leave an empty one at the end)
+          if (zip && (frame + 1) % animateOptions.imagesPerArchive == 0 && frame + 1 < totalSteps) {
+            await zip.complete(`anim-${zipName.root}-part-${zipName.index}`)
+            zip = this.createZipper()
+            zipName.index++
+          }
         }
+
+        if (zip) await zip.complete(`anim-${zipName.root}-part-${zipName.index}`)
+      } catch (e) {
+        console.error(e)
+        window.alert(`The animation export failed: ${e.message}`)
+      } finally {
+        if (zip) zip.clear()
+        this.restorePreviewSvg()
+        this.setState({ renderingModalOpen: false })
       }
-
-      if (animateOptions.exportAsZip) {
-        await zip.complete(`anim-${zipName.root}-part-${zipName.index}`)
-      }      
-
-      // The SVG element is shared between preview and export: restore the preview render
-      this.renderMap(this._canvas, this._canvas2, true)
-      this.setState({ renderingModalOpen: false })
     }
 
     onRenderingModalOpen = () => {
@@ -289,48 +298,44 @@ class Main extends React.PureComponent {
     }
 
 
-    // Mouse events on top of the canvas: dragging the image
-    onCanvasMouseDown = (evt) => {
-        const { renderer } = this.props
-        const currCanvas = renderer == RENDERERS.canvas ? this._canvas : this._svg
+    // Dragging on the canvas pans the map. The pointer is captured, so the drag keeps following the
+    // mouse outside the canvas and always ends (and is saved) when the button is released, wherever that is.
+    onCanvasPointerDown = (evt) => {
+        if (evt.button !== 0) return
+        const currCanvas = evt.currentTarget
         if (EventsHelper.eventOnLeftRightBorder(evt, currCanvas, BORDER_HOVER_THRESHOLD)) return
         if (EventsHelper.eventOnTopBottomBorder(evt, currCanvas, BORDER_HOVER_THRESHOLD)) return
+        currCanvas.setPointerCapture(evt.pointerId)
         this.isCanvasTouching = true
         this.lastCanvasTouch = { x: evt.clientX, y: evt.clientY }
         this.canvasTranslate = { dx: 0, dy: 0 }
         currCanvas.style.cursor = 'grabbing'
     }
 
-    onCanvasMouseMove = (evt) => {
+    onCanvasPointerMove = (evt) => {
         if (!this.isCanvasTouching) return
-        const now = new Date().getTime()
-        if (now - this.canvasTouchThrottleTime < 66) return
-        this.canvasTouchThrottleTime = now
-
-        const dx = (evt.clientX - this.lastCanvasTouch.x) / this.canvasWidth * 35
-        const dy = (evt.clientY - this.lastCanvasTouch.y) / this.canvasHeight * 45
+        // translateX/Y move the map by 1/50 of the canvas size per unit, so this keeps the map under the cursor
+        const el = evt.currentTarget
+        this.canvasTranslate.dx += (evt.clientX - this.lastCanvasTouch.x) / el.clientWidth * 50
+        this.canvasTranslate.dy += (evt.clientY - this.lastCanvasTouch.y) / el.clientHeight * 50
         this.lastCanvasTouch = { x: evt.clientX, y: evt.clientY }
-        this.canvasTranslate.dx += dx
-        this.canvasTranslate.dy += dy
-        setTimeout(() => {
-            this.renderMap(this._canvas, this._canvas2, false)    
-        }, 0)
-        // this._canvas.style.cursor = 'grabbing'
-    } 
+        this.requestPreviewRender()
+    }
 
-    onCanvasMouseUp = (evt) => {
+    // Also used when the pointer capture is lost (e.g. the window loses focus mid-drag)
+    onCanvasPointerUp = (evt) => {
+        if (!this.isCanvasTouching) return
         this.isCanvasTouching = false
-        this.lastCanvasTouch = { x: evt.clientX, y: evt.clientY }
-        const { projectionAttributes, updateStateObject, renderer } = this.props
-        const currCanvas = renderer == RENDERERS.canvas ? this._canvas : this._svg
+        evt.currentTarget.style.cursor = 'grab'
+        const { projectionAttributes, updateStateObject } = this.props
+        const { dx, dy } = this.canvasTranslate
+        this.canvasTranslate = { dx: 0, dy: 0 }
         updateStateObject(
           'projectionAttributes',
-          { 
-            translateX: projectionAttributes.translateX + this.canvasTranslate.dx,
-            translateY: projectionAttributes.translateY + this.canvasTranslate.dy 
+          {
+            translateX: projectionAttributes.translateX + dx,
+            translateY: projectionAttributes.translateY + dy
           })
-        currCanvas.style.cursor = 'grab'
-        this.canvasTranslate = { dx: 0, dy: 0 }
     }
 
     render() {    
@@ -356,9 +361,7 @@ class Main extends React.PureComponent {
 
         return (
             <MuiThemeProvider theme={theme}>
-                <div onMouseDown={this.onWindowMouseDown}
-                  onMouseUp={this.onWindowMouseUp}
-                  onMouseMove={this.onWindowMouseMove} >
+                <div>
                     <Dropzone onDrop={this.onNewFile} multiple={false} noClick={true} noKeyboard={true}>
                         {({getRootProps, getInputProps}) => (
                             <section>
@@ -391,9 +394,11 @@ class Main extends React.PureComponent {
                                             height={canvasRenderHeight}
                                             ref={this.onCanvasRef}
                                             className={canvasCls}
-                                            onMouseDown={this.onCanvasMouseDown}
-                                            onMouseUp={this.onCanvasMouseUp}
-                                            onMouseMove={this.onCanvasMouseMove}>
+                                            onPointerDown={this.onCanvasPointerDown}
+                                            onPointerMove={this.onCanvasPointerMove}
+                                            onPointerUp={this.onCanvasPointerUp}
+                                            onPointerCancel={this.onCanvasPointerUp}
+                                            onLostPointerCapture={this.onCanvasPointerUp}>
                                           </canvas>                                        
                                           <svg
                                             ref={this.onSvgRef}
@@ -401,9 +406,11 @@ class Main extends React.PureComponent {
                                             id={SVG_ID}
                                             width={canvasRenderWidth}
                                             height={canvasRenderHeight}
-                                            onMouseDown={this.onCanvasMouseDown}
-                                            onMouseUp={this.onCanvasMouseUp}
-                                            onMouseMove={this.onCanvasMouseMove}  
+                                            onPointerDown={this.onCanvasPointerDown}
+                                            onPointerMove={this.onCanvasPointerMove}
+                                            onPointerUp={this.onCanvasPointerUp}
+                                            onPointerCancel={this.onCanvasPointerUp}
+                                            onLostPointerCapture={this.onCanvasPointerUp}
                                             version="1.1" 
                                             xmlns="http://www.w3.org/2000/svg"
                                             xmlnsXlink="http://www.w3.org/1999/xlink" >

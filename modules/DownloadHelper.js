@@ -2,16 +2,6 @@ import JSZip from 'jszip'
 import { saveAs } from 'file-saver'
 import React, { useState, useEffect, useRef } from 'react';
 
-const blobToDataURL = (blob) => {
-  return new Promise((res, rej) => {
-    var reader = new FileReader()
-    reader.readAsDataURL(blob)
-    reader.onloadend = () => { res(reader.result) }
-  })
-}
-
-const dataURLToBase64 = (dataURL) => dataURL.replace(/^data:image\/(png|jpg|svg\+xml\;charset\=utf\-8);base64,/, "");
-
 export const downloadContent = (filename, href) => {
     let element = document.createElement('a')
 
@@ -38,259 +28,164 @@ const getSvgFileContent = (svgRef) => {
     return '<?xml version="1.0" encoding="utf-8"?>' + markup
 }
 
+const getSvgBlob = (svgRef) => new Blob([getSvgFileContent(svgRef)], { type: 'image/svg+xml;charset=utf-8' })
+
+// toBlob takes a copy of the canvas straight away, so the canvas can be redrawn while the PNG is encoded
+const getPngBlob = (canvasRef) => new Promise((resolve, reject) => {
+    canvasRef.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not encode the PNG')), 'image/png')
+})
+
+// saveAs releases the temporary download link once the download has started; a link that is never
+// released keeps the whole file in memory until the page is closed
 export const createAndDownloadSvg = (filename, svgRef) => {
-    const data = getSvgFileContent(svgRef)        
-    var svgBlob = new Blob([data], { type:"image/svg+xml;charset=utf-8" })
-    var svgUrl = URL.createObjectURL(svgBlob);
-    downloadContent(filename, svgUrl)
+    saveAs(getSvgBlob(svgRef), filename)
 }
 export const createAndDownloadImage = (filename, canvasRef) => {
-    const dataUrl = canvasRef.toDataURL('image/png')
-    downloadContent(filename, dataUrl)
+    return getPngBlob(canvasRef).then(blob => saveAs(blob, filename))
 }
 
-// The Zipper class that works both in main thread and provides worker compatibility
+// Collects animation frames and zips them, in a web worker when possible so the page stays responsive.
+// Frames are kept as Blobs (binary data the browser holds, rather than JavaScript strings) until the
+// archive is built; then the worker is shut down and the frames are released.
+// If the worker can't be used (e.g. its script fails to load), the archive is made on the page instead.
 export class Zipper {
   constructor() {
-    this._zipper = new JSZip();
-    this._png = this._zipper.folder('png');
-    this._svg = this._zipper.folder('svg');
-    this._worker = null;
-    this._isUsingWorker = false;
     this._pngQueue = [];
     this._svgQueue = [];
+    this._worker = null;
+    this._pending = null;
     this._progressCallback = null;
     this._compressionCallback = null;
     this._errorCallback = null;
     this._completeCallback = null;
   }
-  
+
   init() {
-    if (!this._isUsingWorker) {
-      this._zipper = new JSZip();
-      this._png = this._zipper.folder('png');
-      this._svg = this._zipper.folder('svg');
-    }
     this._pngQueue = [];
     this._svgQueue = [];
   }
-  
+
   clear() {
     if (this._worker) {
       this._worker.terminate();
       this._worker = null;
     }
-    
-    if (!this._isUsingWorker) {
-      delete this._zipper;
-      delete this._png;
-      delete this._svg;
-    }
-    
+    this._pending = null;
     this._pngQueue = [];
     this._svgQueue = [];
     this._progressCallback = null;
     this._compressionCallback = null;
     this._errorCallback = null;
     this._completeCallback = null;
-    this._isUsingWorker = false;
   }
-  
+
   // Enable worker mode
   useWorker(workerPath = '/download-worker.js') {
     try {
       this._worker = new Worker(workerPath);
-      this._isUsingWorker = true;
-      
-      this._worker.onmessage = (e) => {
-        const { status, message, url, percentage, current, total, filename, size } = e.data;
-        
-        if (status === 'progress' || status === 'progress-png' || status === 'progress-svg') {
-          if (this._progressCallback) {
-            this._progressCallback(percentage, current, total, status);
-          }
-        } else if (status === 'compressing') {
-          if (this._compressionCallback) {
-            this._compressionCallback(0); // Initial compression progress
-          }
-        } else if (status === 'compression-progress') {
-          if (this._compressionCallback) {
-            this._compressionCallback(percentage);
-          }
-        } else if (status === 'complete') {
-          if (this._completeCallback) {
-            this._completeCallback(url, filename, size);
-          }
-        } else if (status === 'error') {
-          if (this._errorCallback) {
-            this._errorCallback(message);
-          }
-        }
-      };
-      
-      return true;
     } catch (err) {
-      console.error('Failed to initialize worker:', err);
-      this._isUsingWorker = false;
+      console.error('Could not start the zip worker, zipping on the page instead:', err);
+      this._worker = null;
       return false;
     }
+    this._worker.onmessage = (e) => this._onWorkerMessage(e.data);
+    this._worker.onerror = (e) => {
+      if (e.preventDefault) e.preventDefault();
+      this._onWorkerFailure(new Error(e.message || 'The zip worker failed'));
+    };
+    return true;
   }
-  
+
+  _onWorkerMessage(data) {
+    const { status, message, blob, percentage, current, total } = data;
+    if (status === 'progress' || status === 'progress-png' || status === 'progress-svg') {
+      if (this._progressCallback) this._progressCallback(percentage, current, total, status);
+    } else if (status === 'compressing') {
+      if (this._compressionCallback) this._compressionCallback(0);
+    } else if (status === 'compression-progress') {
+      if (this._compressionCallback) this._compressionCallback(percentage);
+    } else if (status === 'complete') {
+      if (this._pending) this._pending.resolve(blob);
+    } else if (status === 'error') {
+      this._onWorkerFailure(new Error(message));
+    }
+  }
+
+  _onWorkerFailure(err) {
+    console.error('Zip worker failed, zipping on the page instead:', err);
+    if (this._worker) {
+      this._worker.terminate();
+      this._worker = null;
+    }
+    if (this._pending) {
+      const { resolve, reject } = this._pending;
+      this._zipOnPage().then(resolve, reject);
+    }
+  }
+
   // Set callback functions
   onProgress(callback) {
     this._progressCallback = callback;
     return this;
   }
-  
+
   onCompression(callback) {
     this._compressionCallback = callback;
     return this;
   }
-  
+
   onError(callback) {
     this._errorCallback = callback;
     return this;
   }
-  
+
   onComplete(callback) {
     this._completeCallback = callback;
     return this;
   }
-  
-  // Add image to the archive (compatible with original API)
+
+  // Add a frame: the canvas as PNG and/or the SVG element
   async addImage(filename, canvasRef, svgRef) {
-    if (this._isUsingWorker) {
-      // In worker mode, we queue the items for later processing
-      if (canvasRef) {
-        const blob = await new Promise((res, rej) => { 
-          canvasRef.toBlob((blob) => { res(blob) }, 'image/png') 
-        });
-        this._pngQueue.push({ filename, data: blob });
-      }
-      
-      if (svgRef) {
-        const data = getSvgFileContent(svgRef);
-        const svgBlob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
-        const dataURL = await blobToDataURL(svgBlob);
-        this._svgQueue.push({ filename, data: dataURL });
-      }
-    } else {
-      // In main thread mode, we process directly as in the original
-      if (canvasRef) {
-        const blob = await new Promise((res, rej) => { 
-          canvasRef.toBlob((blob) => { res(blob) }, 'image/png') 
-        });
-        this._png.file(`${filename}.png`, blob);
-      }
-      
-      if (svgRef) {
-        const data = getSvgFileContent(svgRef);
-        const svgBlob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
-        const dataURL = await blobToDataURL(svgBlob);
-        const dataBase64 = dataURLToBase64(dataURL);
-        this._svg.file(`${filename}.svg`, dataBase64, { base64: true });
-      }
-    }
+    const svgBlob = svgRef ? getSvgBlob(svgRef) : null;
+    if (canvasRef) this._pngQueue.push({ filename, data: await getPngBlob(canvasRef) });
+    if (svgBlob) this._svgQueue.push({ filename, data: svgBlob });
   }
-  
-  // Add PNG image data directly 
-  addPngData(filename, data) {
-    if (this._isUsingWorker) {
-      this._pngQueue.push({ filename, data });
-    } else {
-      if (data instanceof Blob) {
-        this._png.file(`${filename}.png`, data);
-      } else if (typeof data === 'string' && data.startsWith('data:image/')) {
-        const base64Data = dataURLToBase64(data);
-        this._png.file(`${filename}.png`, base64Data, { base64: true });
-      }
-    }
-    return this;
+
+  _zipInWorker() {
+    return new Promise((resolve, reject) => {
+      this._pending = { resolve, reject };
+      this._worker.postMessage({ pngItems: this._pngQueue, svgItems: this._svgQueue });
+    });
   }
-  
-  // Add SVG data directly
-  addSvgData(filename, data) {
-    if (this._isUsingWorker) {
-      this._svgQueue.push({ filename, data });
-    } else {
-      if (typeof data === 'string') {
-        if (data.startsWith('data:image/svg+xml;base64,')) {
-          const base64Data = dataURLToBase64(data);
-          this._svg.file(`${filename}.svg`, base64Data, { base64: true });
-        } else if (data.startsWith('<svg') || data.startsWith('<?xml')) {
-          const svgBlob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
-          blobToDataURL(svgBlob).then(dataURL => {
-            const base64Data = dataURLToBase64(dataURL);
-            this._svg.file(`${filename}.svg`, base64Data, { base64: true });
-          });
-        }
-      }
-    }
-    return this;
+
+  _zipOnPage() {
+    const zip = new JSZip();
+    const png = zip.folder('png');
+    const svg = zip.folder('svg');
+    this._pngQueue.forEach(({ filename, data }) => png.file(`${filename}.png`, data));
+    this._svgQueue.forEach(({ filename, data }) => svg.file(`${filename}.svg`, data));
+    return zip.generateAsync({
+      type: 'blob',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 }
+    }, (metadata) => {
+      if (this._compressionCallback) this._compressionCallback(Math.round(metadata.percent));
+    });
   }
-  
-  // Complete the archive and trigger download
+
+  // Build the archive and download it. Afterwards the zipper is cleared and can't be reused.
   async complete(archiveName) {
     archiveName = archiveName || new Date().getTime();
-    
-    if (this._isUsingWorker) {
-      // In worker mode, send all queued items to the worker
-      console.log("Posting queues: ", this._pngQueue, this._svgQueue)
-      this._worker.postMessage({
-        archiveName,
-        pngItems: this._pngQueue,
-        svgItems: this._svgQueue
-      });
-      
-      // Return a promise that will be resolved by the onComplete callback
-      return new Promise((resolve, reject) => {
-        const originalCallback = this._completeCallback;
-        
-        this._completeCallback = (url, filename, size) => {
-          if (originalCallback) {
-            originalCallback(url, filename, size);
-          }
-          
-          // Trigger download
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = filename;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          
-          // Clean up the URL when done
-          setTimeout(() => {
-            URL.revokeObjectURL(url);
-          }, 100);
-          
-          resolve();
-        };
-        
-        // Handle errors
-        this._errorCallback = (message) => {
-          reject(new Error(message));
-        };
-      });
-    } else {
-      // In main thread mode, use the original implementation
-      console.log('completing...');
-      return new Promise((res, rej) => {
-        this._zipper.generateAsync({ 
-          type: "blob",
-          compression: "DEFLATE",
-          compressionOptions: { level: 6 }
-        }, (metadata) => {
-          if (this._compressionCallback) {
-            this._compressionCallback(Math.round(metadata.percent));
-          }
-        }).then((blob) => {
-          const fileName = `${archiveName}.zip`;
-          saveAs(blob, fileName);
-          this.clear();
-          res();
-        }).catch(rej);
-      });
+    const filename = `${archiveName}.zip`;
+    try {
+      const blob = this._worker ? await this._zipInWorker() : await this._zipOnPage();
+      saveAs(blob, filename);
+      if (this._completeCallback) this._completeCallback(blob, filename, blob.size);
+    } catch (err) {
+      if (this._errorCallback) this._errorCallback(err.message);
+      throw err;
+    } finally {
+      this.clear();
     }
   }
 }
