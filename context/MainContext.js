@@ -5,6 +5,7 @@ import gcd from 'gcd'
 import { defaultLayers, layerTypes } from '../data/LayerData'
 import { duplicateOnHemispheres } from '../modules/GeoJsonHelper'
 import { prepareLayersForExport } from './MainContextHelper'
+import { getAvailableProjectionId } from '../modules/Projections'
 
 export const sleep = (s) => new Promise((res, rej) => setTimeout(res, s * 1000))
 
@@ -83,7 +84,12 @@ const getStoredState = () => {
     const state = JSON.parse(window.localStorage.getItem(STORAGE_KEY))
     if (state.version == INITIAL_STORAGE_STATE.version) {
       // Fill in settings added after this state was stored
-      return { ...INITIAL_STORAGE_STATE, ...state }
+      const merged = { ...INITIAL_STORAGE_STATE, ...state }
+      // A projection that has been taken out of the menu
+      const { projection } = merged.projectionAttributes
+      const available = getAvailableProjectionId(projection)
+      if (available != projection) merged.projectionAttributes = { ...merged.projectionAttributes, projection: available }
+      return merged
     }
   }
   

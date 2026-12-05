@@ -29,7 +29,29 @@ let allProjectionIds = [
 
 Object.keys(d3GeoProjection).forEach(p => allProjectionIds.push(p))
 
-const viableProjectionIds = allProjectionIds.filter(id => id.indexOf('Raw') == -1)
+export const DEFAULT_PROJECTION_ID = 'geoEquirectangular'
+
+// Exports of d3-geo-projection that are not ready-to-use projections, left out of the menu.
+// Settings saved with one of them are moved to the projection given here.
+const excludedProjectionIds = {
+    // Deprecated duplicates
+    geoNaturalEarth: 'geoNaturalEarth1',
+    geoPierceQuincuncial: 'geoPeirceQuincuncial', // misspelling of Peirce
+    // Building blocks that need arguments (they throw without them); the menu has ready-made versions
+    geoChamberlin: DEFAULT_PROJECTION_ID,
+    geoInterrupt: DEFAULT_PROJECTION_ID,
+    geoModifiedStereographic: DEFAULT_PROJECTION_ID,
+    geoPolyhedral: DEFAULT_PROJECTION_ID,
+    geoQuincuncial: DEFAULT_PROJECTION_ID,
+    geoTwoPointAzimuthal: DEFAULT_PROJECTION_ID,
+    geoTwoPointEquidistant: DEFAULT_PROJECTION_ID,
+    // Geometry tools, not projections
+    geoProject: DEFAULT_PROJECTION_ID,
+    geoQuantize: DEFAULT_PROJECTION_ID,
+    geoStitch: DEFAULT_PROJECTION_ID
+}
+
+const viableProjectionIds = allProjectionIds.filter(id => id.indexOf('Raw') == -1 && !excludedProjectionIds[id])
 
 export const projectionsList = viableProjectionIds.map(p => {
     const displayName = getProjectionDisplayNameFromKey(p)
@@ -47,3 +69,9 @@ export const projectionsMap = projectionsList.reduce((acc, val) => {
     acc[val.id] = val
     return acc
 }, {})
+
+// A projection id from saved settings, as one the menu offers
+export const getAvailableProjectionId = (id) => {
+    if (projectionsMap[id]) return id
+    return excludedProjectionIds[id] || DEFAULT_PROJECTION_ID
+}
