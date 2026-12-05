@@ -1,6 +1,7 @@
 import * as d3 from 'd3'
 import cloneDeep from 'clone-deep'
 import colorParse from 'color'
+import { recordPath, pathLeavesMap, replayPath, pathData } from './MapArea'
 
 export const getImageData = (image, context, canvasWidth, canvasHeight) => {
     const dx = image.width
@@ -21,43 +22,64 @@ export const getDashPattern = (lineWidth, lineScale = 1) => {
   return [dash, gap]
 }
 
-export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, preserveOriginalStyle) => {
+// The fill and stroke of one object: the layer's color (filled or as a line), or with
+// preserveOriginalStyle the feature's own fill and stroke where it has them
+const getObjectPaints = (properties, color, fillMode, preserveOriginalStyle) => {
+  const props = properties || {}
+  if (preserveOriginalStyle && (props.fill || props.stroke)) {
+    return {
+      fill: (props.fill && props.fill != 'none') ? props.fill : null,
+      stroke: (props.stroke && props.stroke != 'none') ? props.stroke : null
+    }
+  }
+  return fillMode ? { fill: color, stroke: null } : { fill: null, stroke: color }
+}
+
+// area: optional, from getMapArea (MapArea.js), to keep shapes on the map: lines are cut where they
+// leave it, and filled shapes that reach outside are clipped to its outline (when area.clipFills).
+export const drawGeoJsonCanvas = (geoJson, geoGenerator, context, options, preserveOriginalStyle, area = null) => {
   const { color = 'black', fillMode = false, dashed = false, lineScale = 1 } = options
   const baseLineWidth = options.lineWidth || 0
   const lineWidth = baseLineWidth * lineScale
   const dashPattern = getDashPattern(baseLineWidth, lineScale)
 
-  if (geoJson.features) {
-    geoJson.features.forEach(feature => {
-      context.save()
-      context.lineWidth = lineWidth;
-      context.strokeStyle = (preserveOriginalStyle && feature.properties.stroke) ? feature.properties.stroke : color;
-      context.fillStyle = (preserveOriginalStyle && feature.properties.fill) ? feature.properties.fill : color;
-      if (dashed) context.setLineDash(dashPattern)
-      context.beginPath()
-      geoGenerator.context(context)(feature)
-      if (preserveOriginalStyle && (feature.properties.fill || feature.properties.stroke)) {
-        if (feature.properties.fill && feature.properties.fill != 'none') context.fill()
-        if (feature.properties.stroke && feature.properties.stroke != 'none') context.stroke()  
-      } else {
-        if (fillMode) context.fill()
-        else context.stroke()
-      }
-      context.restore()    
-    })
-  } else {
+  const drawObject = (object, properties) => {
+    const { fill, stroke } = getObjectPaints(properties, color, fillMode, preserveOriginalStyle)
+    if (!fill && !stroke) return
     context.save()
-    context.lineWidth = lineWidth;
-    context.strokeStyle = color;
-    context.fillStyle = color;
+    context.lineWidth = lineWidth
+    if (fill) context.fillStyle = fill
+    if (stroke) context.strokeStyle = stroke
     if (dashed) context.setLineDash(dashPattern)
-    context.beginPath()
-    geoGenerator.context(context)(geoJson)
-    if (fillMode)
+    if (!area) {
+      context.beginPath()
+      geoGenerator.context(context)(object)
+      if (fill) context.fill()
+      if (stroke) context.stroke()
+    } else {
+      const ops = recordPath(geoGenerator, object)
+      const leaves = pathLeavesMap(ops, area)
+      if (fill) {
+        context.save()
+        if (leaves && area.clipFills) context.clip(area.getClipPath())
+        context.beginPath()
+        replayPath(ops, context)
         context.fill()
-    else
+        context.restore()
+      }
+      if (stroke) {
+        context.beginPath()
+        replayPath(ops, context, leaves ? area : null)
         context.stroke()
-    context.restore()  
+      }
+    }
+    context.restore()
+  }
+
+  if (geoJson.features) {
+    geoJson.features.forEach(feature => drawObject(feature, feature.properties))
+  } else {
+    drawObject(geoJson, null)
   }
 }
 
@@ -75,18 +97,22 @@ export const getSvgPaint = (color) => {
 
 // Mirrors drawGeoJsonCanvas, so the exported SVG looks like the exported PNG.
 // target is either the id of an <svg> element or a d3 selection (e.g. a layer's <g>) to draw into.
-export const drawGeoJsonSvg = (geoJson, geoGenerator, target, options, preserveOriginalStyle) => {
+// area: as for drawGeoJsonCanvas, plus area.getSvgClipUrl(), giving a clip-path value for the outline.
+export const drawGeoJsonSvg = (geoJson, geoGenerator, target, options, preserveOriginalStyle, area = null) => {
   const { color = 'black', fillMode = false, dashed = false, lineScale = 1 } = options
   const baseLineWidth = options.lineWidth || 0
   // Canvas ignores a line width of 0 and keeps its default of 1
   const lineWidth = (baseLineWidth * lineScale) || 1
   const dashArray = dashed ? getDashPattern(baseLineWidth, lineScale).join(' ') : null
   const parent = (typeof target === 'string') ? d3.select(`#${target}`) : target
-  const layerPaint = getSvgPaint(color)
+  // Parsed once per color, not once per feature
+  const svgPaints = new Map()
+  const getPaint = (c) => {
+    if (!svgPaints.has(c)) svgPaints.set(c, getSvgPaint(c))
+    return svgPaints.get(c)
+  }
 
-  const appendPath = (object, fill, stroke) => {
-    if (!fill && !stroke) return
-    const d = geoGenerator(object)
+  const appendElement = (d, fill, stroke, clipPath = null) => {
     // Skip shapes that are entirely outside the visible area
     if (!d) return
     parent.append('path')
@@ -100,19 +126,25 @@ export const drawGeoJsonSvg = (geoJson, geoGenerator, target, options, preserveO
       .attr('stroke-dasharray', stroke ? dashArray : null)
       // Canvas' default miter limit is 10, SVG's is 4: match the canvas so sharp corners look the same
       .attr('stroke-miterlimit', stroke ? 10 : null)
+      .attr('clip-path', clipPath)
   }
 
   const drawObject = (object, properties) => {
-    const props = properties || {}
-    if (preserveOriginalStyle && (props.fill || props.stroke)) {
-      const fill = props.fill != 'none' ? getSvgPaint(props.fill) : null
-      const stroke = props.stroke != 'none' ? getSvgPaint(props.stroke) : null
-      appendPath(object, fill, stroke)
-    } else if (fillMode) {
-      appendPath(object, layerPaint, null)
-    } else {
-      appendPath(object, null, layerPaint)
+    const paints = getObjectPaints(properties, color, fillMode, preserveOriginalStyle)
+    const fill = getPaint(paints.fill), stroke = getPaint(paints.stroke)
+    if (!fill && !stroke) return
+    if (!area) {
+      appendElement(geoGenerator(object), fill, stroke)
+      return
     }
+    const ops = recordPath(geoGenerator, object)
+    if (!pathLeavesMap(ops, area)) {
+      appendElement(pathData(ops), fill, stroke)
+      return
+    }
+    // Partly off the map: the fill clipped to the outline, the line cut, as separate shapes
+    if (fill) appendElement(pathData(ops), fill, null, area.clipFills ? area.getSvgClipUrl() : null)
+    if (stroke) appendElement(pathData(ops, area), null, stroke)
   }
 
   if (geoJson.features) {
@@ -122,20 +154,21 @@ export const drawGeoJsonSvg = (geoJson, geoGenerator, target, options, preserveO
   }
 }
 
-export const drawGeoJsonTiledCanvas = (projections, geoJson, context, drawingOptions, preserveOriginalStyle) => {
-  projections.forEach(projection => {
+// areas: optional, one per projection (see drawGeoJsonCanvas)
+export const drawGeoJsonTiledCanvas = (projections, geoJson, context, drawingOptions, preserveOriginalStyle, areas = null) => {
+  projections.forEach((projection, i) => {
     const { p, offsetX, offsetY } = projection
     const newGeoJson = cloneDeep(geoJson)
     const canvasGenerator = d3.geoPath().projection(p)
-    drawGeoJsonCanvas(newGeoJson, canvasGenerator, context, drawingOptions, preserveOriginalStyle)
+    drawGeoJsonCanvas(newGeoJson, canvasGenerator, context, drawingOptions, preserveOriginalStyle, areas ? areas[i] : null)
   })
 }
 
-export const drawGeoJsonTiledSVG = (projections, geoJson, target, drawingOptions, preserveOriginalStyle) => {
-  projections.forEach(projection => {
+export const drawGeoJsonTiledSVG = (projections, geoJson, target, drawingOptions, preserveOriginalStyle, areas = null) => {
+  projections.forEach((projection, i) => {
     const { p, offsetX, offsetY } = projection
     const newGeoJson = cloneDeep(geoJson)
     const svgGenerator = d3.geoPath().projection(p)
-    drawGeoJsonSvg(newGeoJson, svgGenerator, target, drawingOptions, preserveOriginalStyle)
+    drawGeoJsonSvg(newGeoJson, svgGenerator, target, drawingOptions, preserveOriginalStyle, areas ? areas[i] : null)
   })
 }

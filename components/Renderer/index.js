@@ -3,6 +3,7 @@ import { layerTypes } from '../../data/LayerData'
 import { projectionsList, projectionsMap } from '../../modules/Projections'
 import { drawGeoJsonTiledCanvas, drawGeoJsonTiledSVG, getSvgPaint } from './RenderHelper'
 import { projectImageData } from './ProjectImage'
+import { getMapAreas } from './MapArea'
 
 // Draw the background image on a grid of exact points with interpolation in between: about twice as
 // fast, within a quarter of an image pixel (see ProjectImage.js). false: every pixel worked out exactly.
@@ -107,7 +108,8 @@ const createBackgroundGradient = (context, background, width, height) => {
 // Returns how long projecting the background image took, and for how many pixels (null when there
 // was no image to draw), so the caller can size its drafts.
 export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions, draft = null) => {
-  const { mainProjection, tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions, getClipMargin(layers, renderOptions))
+  const clipMargin = getClipMargin(layers, renderOptions)
+  const { mainProjection, tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions, clipMargin)
   let rasterStats = null
 
   const canvasWidth = targetCanvas.width, canvasHeight = targetCanvas.height
@@ -163,10 +165,15 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
     }
   }
 
-  // Draw vector layers on top of raster image
-  Object.values(layers).forEach(l => {
-    if (l.type != layerTypes.VECTOR || !l.visible) return
-    drawGeoJsonTiledCanvas(tiledProjections, l.geojsonObject, canvasContext, getLayerDrawingOptions(l, renderOptions), l.preserveOriginalStyle)
+  // Draw vector layers on top of raster image, kept on the map (see MapArea.js). When clipping to the
+  // Earth bounds the canvas is already clipped to it, but lines are still cut as in the SVG: cutting a
+  // dashed line restarts its dashes, which would otherwise not line up with the SVG's.
+  const vectorLayers = Object.values(layers).filter(l => l.type == layerTypes.VECTOR && l.visible)
+  // One area per copy of the map (with tiling)
+  const mapAreas = vectorLayers.length ? getMapAreas(tiledProjections.map(t => t.p), canvasWidth, canvasHeight, clipMargin) : null
+  if (mapAreas) mapAreas.forEach(area => { if (area) area.clipFills = !renderOptions.clipToEarthBounds })
+  vectorLayers.forEach(l => {
+    drawGeoJsonTiledCanvas(tiledProjections, l.geojsonObject, canvasContext, getLayerDrawingOptions(l, renderOptions), l.preserveOriginalStyle, mapAreas)
   })
 
   canvasContext.restore()
@@ -174,6 +181,7 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
 }
 
 const SVG_CLIP_ID = 'wif-canvas-clip'
+const SVG_MAP_CLIP_ID = 'wif-map-outline'
 const SVG_GRADIENT_ID = 'wif-background-gradient'
 const SVG_BACKGROUND_NAME = 'Background'
 
@@ -243,7 +251,8 @@ const drawBackgroundSVG = (parent, defs, layer, background, width, height, raste
 // preview, where encoding the image on every change would slow things down.
 export const renderLayersToSVG = (svgId, layers, projectionAttributes, canvasAttributes, renderOptions, rasterCanvas = null) => {
   const { canvasWidth: width, canvasHeight: height } = canvasAttributes
-  const { tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions, getClipMargin(layers, renderOptions))
+  const clipMargin = getClipMargin(layers, renderOptions)
+  const { tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions, clipMargin)
 
   // Clear SVG, and size it to the canvas being rendered. Exports render at full resolution,
   // so without this the exported SVG keeps the preview's width/height and crops the drawing.
@@ -267,11 +276,32 @@ export const renderLayersToSVG = (svgId, layers, projectionAttributes, canvasAtt
   const usedIds = { [SVG_CLIP_ID]: true, [SVG_GRADIENT_ID]: true }
   drawBackgroundSVG(content, defs, layers.mainImage, getBackground(renderOptions), width, height, rasterCanvas, usedIds)
 
+  // Lines and shapes are kept on the map, as on the canvas (see MapArea.js). Lines are cut, so the
+  // file holds no stray pieces even where they would be hidden; filled shapes that reach outside
+  // the map are clipped to its outline (unless everything is clipped to the globe already).
+  const vectorLayers = Object.keys(layers).filter(k => layers[k].type == layerTypes.VECTOR && layers[k].visible)
+  // One area per copy of the map (with tiling), each with its own outline for clipping
+  const mapAreas = vectorLayers.length ? getMapAreas(tiledProjections.map(t => t.p), width, height, clipMargin) : null
+  if (mapAreas) mapAreas.forEach((area, i) => {
+    if (!area) return
+    area.clipFills = !renderOptions.clipToEarthBounds
+    const id = `${SVG_MAP_CLIP_ID}-${i + 1}`
+    usedIds[id] = true
+    let clipUrl = null
+    area.getSvgClipUrl = () => {
+      if (!clipUrl) {
+        defs.append('clipPath').attr('id', id)
+          .append('path').attr('d', area.getOutline().replace(/(\.\d{3})\d+/g, '$1'))
+        clipUrl = `url(#${id})`
+      }
+      return clipUrl
+    }
+  })
+
   // One group per vector layer, named after it
-  Object.keys(layers).forEach(k => {
+  vectorLayers.forEach(k => {
     const l = layers[k]
-    if (l.type != layerTypes.VECTOR || !l.visible) return
     const group = appendSvgGroup(content, l.displayName || k, usedIds)
-    drawGeoJsonTiledSVG(tiledProjections, l.geojsonObject, group, getLayerDrawingOptions(l, renderOptions), l.preserveOriginalStyle)
+    drawGeoJsonTiledSVG(tiledProjections, l.geojsonObject, group, getLayerDrawingOptions(l, renderOptions), l.preserveOriginalStyle, mapAreas)
   })
 }
