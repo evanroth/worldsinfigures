@@ -7,7 +7,8 @@ import colorParse from 'color'
 
 const getColor = (color, opacity) => {
 
-  return color + parseInt(255 * opacity / 100).toString(16).toUpperCase()
+  // Always two hex digits for the alpha: e.g. 3% gives "07", not "7", which isn't a valid color
+  return color + parseInt(255 * opacity / 100).toString(16).toUpperCase().padStart(2, '0')
 }
 
 export default class LayerItem extends React.Component {
