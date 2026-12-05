@@ -48,10 +48,14 @@ export const createAndDownloadImage = (filename, canvasRef) => {
 // Frames are kept as Blobs (binary data the browser holds, rather than JavaScript strings) until the
 // archive is built; then the worker is shut down and the frames are released.
 // If the worker can't be used (e.g. its script fails to load), the archive is made on the page instead.
+// PNGs being encoded at once, at most, while the next frames are drawn (each holds a copy of the canvas)
+const MAX_ENCODING = 2;
+
 export class Zipper {
   constructor() {
     this._pngQueue = [];
     this._svgQueue = [];
+    this._encoding = [];
     this._worker = null;
     this._pending = null;
     this._progressCallback = null;
@@ -63,6 +67,7 @@ export class Zipper {
   init() {
     this._pngQueue = [];
     this._svgQueue = [];
+    this._encoding = [];
   }
 
   clear() {
@@ -73,6 +78,7 @@ export class Zipper {
     this._pending = null;
     this._pngQueue = [];
     this._svgQueue = [];
+    this._encoding = [];
     this._progressCallback = null;
     this._compressionCallback = null;
     this._errorCallback = null;
@@ -144,11 +150,23 @@ export class Zipper {
     return this;
   }
 
-  // Add a frame: the canvas as PNG and/or the SVG element
+  // Add a frame: the canvas as PNG and/or the SVG element. Both are copied straight away, so they can
+  // be redrawn as soon as this returns; the PNG is encoded meanwhile.
   async addImage(filename, canvasRef, svgRef) {
-    const svgBlob = svgRef ? getSvgBlob(svgRef) : null;
-    if (canvasRef) this._pngQueue.push({ filename, data: await getPngBlob(canvasRef) });
-    if (svgBlob) this._svgQueue.push({ filename, data: svgBlob });
+    if (svgRef) this._svgQueue.push({ filename, data: getSvgBlob(svgRef) });
+    if (!canvasRef) return;
+    const item = { filename, data: null };
+    this._pngQueue.push(item);
+    const encoding = getPngBlob(canvasRef).then(blob => { item.data = blob; });
+    encoding.catch(() => {}); // the error is thrown where the encoding is waited for
+    this._encoding.push(encoding);
+    while (this._encoding.length > MAX_ENCODING) await this._encoding.shift();
+  }
+
+  _finishEncoding() {
+    const encoding = this._encoding;
+    this._encoding = [];
+    return Promise.all(encoding);
   }
 
   _zipInWorker() {
@@ -178,6 +196,7 @@ export class Zipper {
     archiveName = archiveName || new Date().getTime();
     const filename = `${archiveName}.zip`;
     try {
+      await this._finishEncoding();
       const blob = this._worker ? await this._zipInWorker() : await this._zipOnPage();
       saveAs(blob, filename);
       if (this._completeCallback) this._completeCallback(blob, filename, blob.size);

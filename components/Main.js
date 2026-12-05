@@ -6,7 +6,7 @@ import Modal from '@material-ui/core/Modal'
 import Backdrop from '@material-ui/core/Backdrop'
 import Fade from '@material-ui/core/Fade'
 import { MuiThemeProvider, createMuiTheme } from '@material-ui/core/styles';  
-import { withMainContext, sleep, RENDERERS } from '../context/MainContext'
+import { withMainContext, RENDERERS } from '../context/MainContext'
 import shortid from 'shortid'
 import * as EventsHelper from '../modules/MouseEventsHelper'
 import { getImageData } from './Renderer/RenderHelper'
@@ -15,6 +15,20 @@ import ControlPanel from '../components/ControlPanel'
 import { renderLayersToCanvas, renderLayersToSVG } from './Renderer'
 import ExportDialog from './ExportDialog'
 import { assetPath } from '../modules/Paths'
+
+// Lets the browser show what changed (it only repaints between tasks): resolves once a frame has been
+// drawn. A hidden page draws no frames, so then it doesn't wait.
+const nextPaint = () => new Promise(resolve => {
+  if (document.hidden) return resolve()
+  let done = false
+  const finish = () => {
+    if (done) return
+    done = true
+    resolve()
+  }
+  requestAnimationFrame(() => setTimeout(finish, 0))
+  setTimeout(finish, 100) // in case the page is hidden meanwhile
+})
 
 const FORBIDDEN_COLORS = [5, 7]
 const COLORS = [
@@ -125,13 +139,14 @@ class Main extends React.PureComponent {
     get exportCanvasHeight() { return this._exportCanvas.height }
 
     // The background image, resampled to the canvas size. Re-reading it takes a few ms, so for the
-    // preview it is kept until the image or the canvas size changes. Export sizes aren't kept, as
-    // they can be very large.
-    getRasterData = (bufferCanvas, width, height, useCache) => {
-      const c = this._rasterCache
-      if (useCache && c && c.imageVersion == this._imageVersion && c.width == width && c.height == height) return c.data
+    // preview it is kept until the image or the canvas size changes. Export sizes can be very large:
+    // they are only kept while an animation is being exported (every frame needs the same).
+    getRasterData = (bufferCanvas, width, height, isPreview) => {
+      const slot = isPreview ? '_rasterCache' : (this._animating ? '_exportRasterCache' : null)
+      const c = slot && this[slot]
+      if (c && c.imageVersion == this._imageVersion && c.width == width && c.height == height) return c.data
       const data = getImageData(this._image, bufferCanvas.getContext('2d'), width, height)
-      this._rasterCache = useCache ? { imageVersion: this._imageVersion, width, height, data } : this._rasterCache
+      if (slot) this[slot] = { imageVersion: this._imageVersion, width, height, data }
       return data
     }
 
@@ -298,7 +313,10 @@ class Main extends React.PureComponent {
     }
 
     onAnimate = async (animationOptions) => {
-      const { projectionAttributes, canvasAttributes, animateOptions } = this.props
+      const { projectionAttributes, canvasAttributes, animateOptions, downloadOptions } = this.props
+      // Frames are saved in the formats checked under Export (PNG if neither is)
+      const withSvg = !!downloadOptions.svg
+      const withPng = !!downloadOptions.png || !withSvg
       let projAttr = { ...projectionAttributes }
       projAttr.rotateX = animationOptions.x.start
       projAttr.rotateY = animationOptions.y.start
@@ -327,23 +345,24 @@ class Main extends React.PureComponent {
         index: 1
       }
       let zip = animateOptions.exportAsZip ? this.createZipper() : null
+      this._animating = true
 
       try {
         for (let frame = 0; frame < totalSteps; frame++) {
           axes.forEach(axis => {
             projAttr[mapping[axis]] = animationOptions[axis].start + frame * animationOptions[axis].increment
           })
-          this.renderMap(this._exportCanvas, this._exportBufferCanvas, { projectionAttributes: projAttr, withSvg: true })
+          this.renderMap(this._exportCanvas, this._exportBufferCanvas, { projectionAttributes: projAttr, withSvg })
 
           if (zip) {
-            await zip.addImage(frame, this._exportCanvas, this._svg)
+            await zip.addImage(frame, withPng ? this._exportCanvas : null, withSvg ? this._svg : null)
           } else {
-            createAndDownloadImage(`${frame}.png`, this._exportCanvas)
-            createAndDownloadSvg(`${frame}.svg`, this._svg)
+            if (withSvg) createAndDownloadSvg(`${frame}.svg`, this._svg)
+            if (withPng) await createAndDownloadImage(`${frame}.png`, this._exportCanvas)
           }
 
           this.setState({ renderingCurrentFrame: frame + 1 })
-          await sleep(0.05)
+          await nextPaint()
 
           // Start a new archive every imagesPerArchive frames (but never leave an empty one at the end)
           if (zip && (frame + 1) % animateOptions.imagesPerArchive == 0 && frame + 1 < totalSteps) {
@@ -359,6 +378,8 @@ class Main extends React.PureComponent {
         window.alert(`The animation export failed: ${e.message}`)
       } finally {
         if (zip) zip.clear()
+        this._animating = false
+        this._exportRasterCache = null
         this.restorePreviewSvg()
         this.setState({ renderingModalOpen: false })
       }
