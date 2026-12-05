@@ -143,9 +143,9 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
     } else if (rasterData) {
       const width = draft ? draft.width : canvasWidth
       const height = draft ? draft.height : canvasHeight
-      // The image fills the map's outline; with vector tiling, each copy of the map (unless the canvas
-      // is clipped to the main one anyway). Where copies overlap, the one listed first shows: the
-      // main one, then those beside it.
+      // The image fills the map's outline; with Repeat Map (tiling), each copy of the map (unless the
+      // canvas is clipped to the main one anyway). Where copies overlap, the one listed first shows:
+      // the main one, then those beside it.
       const clipped = !!renderOptions.clipToEarthBounds
       const imageProjections = (renderOptions.tileVectors && !clipped)
         ? [...tiledProjections].sort((a, b) => (Math.abs(a.offsetX) + Math.abs(a.offsetY)) - (Math.abs(b.offsetX) + Math.abs(b.offsetY))).map(t => t.p)

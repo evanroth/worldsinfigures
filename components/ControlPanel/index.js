@@ -421,11 +421,11 @@ class ControlPanel extends React.Component {
               </Button>
             </a>
 
-            <Typography variant="body2" style={{ marginTop: '10px' }}>By default, vector layers are clipped to the Earth bounds. You can disable this clipping by checking below (feature is experimental.)</Typography>
+            <Typography variant="body2" style={{ marginTop: '10px' }}>You can repeat the map, with its image and layers, on every side of it (up to 8 copies, where they fit on the canvas) by checking below. This feature is experimental.</Typography>
             <FormGroup row>              
               <FormControlLabel
                 control={ <Checkbox color="primary" checked={tileVectors} onChange={this.onCheckboxRenderOptionsUpdate('tileVectors')} /> }
-                label="Vector Tiling (experimental)"
+                label="Repeat Map (experimental)"
               />
             </FormGroup>   
 
