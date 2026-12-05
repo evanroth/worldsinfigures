@@ -101,11 +101,11 @@ class Main extends React.PureComponent {
     // Layer rendering
     renderMap = (canvas, bufferCanvas, withCleanSurface = false, optProjectionAttributes) => {
       const projectionAttributes = optProjectionAttributes || this.props.projectionAttributes
-      const { layers } = this.props
+      const { layers, backgroundOptions } = this.props
       // When rendering to the full-resolution export canvas, scale line weights by the same
       // factor as the map itself, so exported lines match the on-screen preview.
       const lineScale = (this._canvas && this._canvas.width) ? canvas.width / this._canvas.width : 1
-      const renderOptions = { ...this.props.renderOptions, lineScale }
+      const renderOptions = { ...this.props.renderOptions, lineScale, background: backgroundOptions }
 
       let canvasAttributes = {
         canvasWidth: canvas.width,
@@ -131,7 +131,7 @@ class Main extends React.PureComponent {
     componentDidUpdate(oldProps, oldState) {
       if (!this.props.ready) return
       const renderRelatedState = ['isCanvasResizing', 'layers']
-      const renderRelatedProps = ['projectionAttributes', 'renderOptions', 'layers', 'ready']
+      const renderRelatedProps = ['projectionAttributes', 'renderOptions', 'backgroundOptions', 'layers', 'ready']
 
       let needsReRenderState = renderRelatedState.reduce((acc, p) => {
           let different = !!!(DeepDiff(this.state[p], oldState[p]))
@@ -274,6 +274,8 @@ class Main extends React.PureComponent {
 
     // Callback for a new image layer (when an image is dropped)
     onNewFile = (files) => {
+        // Dropping an image always shows it, even if the background was set to a color or gradient
+        this.props.updateStateObject('backgroundOptions', { mode: 'image' })
         this.setState({ imageChanged: true }, () => {
             const file = files[0]
             const reader = new FileReader()
@@ -444,6 +446,7 @@ export default withMainContext((context, props) => ({
     projectionAttributes: context.projectionAttributes,
     canvasAttributes: context.canvasAttributes,
     renderOptions: context.renderOptions,
+    backgroundOptions: context.backgroundOptions,
     downloadOptions: context.downloadOptions,
     animateOptions: context.animateOptions,
     layers: context.layers,

@@ -49,6 +49,25 @@ const getLayerDrawingOptions = (layer, renderOptions) => ({
   lineScale: renderOptions.lineScale || 1
 })
 
+const getBackground = (renderOptions) => renderOptions.background || { mode: 'image' }
+
+// Gradients span the whole canvas; when clipping to the Earth bounds only the part inside the globe shows.
+const getGradientGeometry = (background, width, height) => {
+  if (background.gradientDirection == 'horizontal') return { type: 'linear', x1: 0, y1: 0, x2: width, y2: 0 }
+  if (background.gradientDirection == 'radial') return { type: 'radial', cx: width / 2, cy: height / 2, r: Math.sqrt(width * width + height * height) / 2 }
+  return { type: 'linear', x1: 0, y1: 0, x2: 0, y2: height }
+}
+
+const createBackgroundGradient = (context, background, width, height) => {
+  const g = getGradientGeometry(background, width, height)
+  const gradient = (g.type == 'radial')
+    ? context.createRadialGradient(g.cx, g.cy, 0, g.cx, g.cy, g.r)
+    : context.createLinearGradient(g.x1, g.y1, g.x2, g.y2)
+  gradient.addColorStop(0, background.gradientStart)
+  gradient.addColorStop(1, background.gradientEnd)
+  return gradient
+}
+
 export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, layers, projectionAttributes, canvasAttributes, renderOptions) => {
   const { mainProjection, tiledProjections } = getTiledProjections(projectionAttributes, canvasAttributes, renderOptions)
 
@@ -68,12 +87,21 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
     canvasContext.clip()    
   }
 
-  // Draw raster image
+  // Draw background: projected raster image, solid color or gradient
   if (layers.mainImage.visible) {
-      const projectedImageData = projectImageData(rasterData, mainProjection, canvasContext, canvasWidth, canvasHeight)            
+    const background = getBackground(renderOptions)
+    if (background.mode == 'color') {
+      canvasContext.fillStyle = background.color
+      canvasContext.fillRect(0, 0, canvasWidth, canvasHeight)
+    } else if (background.mode == 'gradient') {
+      canvasContext.fillStyle = createBackgroundGradient(canvasContext, background, canvasWidth, canvasHeight)
+      canvasContext.fillRect(0, 0, canvasWidth, canvasHeight)
+    } else if (rasterData) {
+      const projectedImageData = projectImageData(rasterData, mainProjection, canvasContext, canvasWidth, canvasHeight)
       bufferContext.clearRect(0, 0, canvasWidth, canvasHeight);
-      bufferContext.putImageData(projectedImageData, 0, 0);    
+      bufferContext.putImageData(projectedImageData, 0, 0);
       canvasContext.drawImage(bufferCanvas, 0, 0)
+    }
   }
 
   // Draw vector layers on top of raster image

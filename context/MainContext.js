@@ -48,6 +48,15 @@ const INITIAL_STORAGE_STATE = {
     tileVectors: false,
   },
 
+  // What is drawn behind the vector layers: the (projected) image, a solid color, or a gradient
+  backgroundOptions: {
+    mode: 'image', // 'image' | 'color' | 'gradient'
+    color: 'rgba(0, 0, 0, 1)',
+    gradientStart: 'rgba(37, 49, 245, 1)',
+    gradientEnd: 'rgba(0, 0, 0, 1)',
+    gradientDirection: 'vertical' // 'vertical' | 'horizontal' | 'radial'
+  },
+
   downloadOptions: {
     png: true,
     svg: true,
@@ -73,7 +82,8 @@ const getStoredState = () => {
 
     const state = JSON.parse(window.localStorage.getItem(STORAGE_KEY))
     if (state.version == INITIAL_STORAGE_STATE.version) {
-      return state
+      // Fill in settings added after this state was stored
+      return { ...INITIAL_STORAGE_STATE, ...state }
     }
   }
   
@@ -97,6 +107,7 @@ export default class MainContextProvider extends React.Component {
         canvasAttributes: state.canvasAttributes,
         projectionAttributes: state.projectionAttributes,
         renderOptions: state.renderOptions,
+        backgroundOptions: state.backgroundOptions,
         downloadOptions: state.downloadOptions,
         animateOptions: state.animateOptions
         // layers: state.layers
@@ -301,11 +312,12 @@ export default class MainContextProvider extends React.Component {
     }
 
     parseStateForDownload = () => {
-      const { layers, projectionAttributes, renderOptions } = this.state
+      const { layers, projectionAttributes, renderOptions, backgroundOptions } = this.state
 
       const stateToExport = {
         projectionAttributes,
         renderOptions,
+        backgroundOptions,
         layers: prepareLayersForExport(layers)
       }
 

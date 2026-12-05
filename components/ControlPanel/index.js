@@ -9,6 +9,9 @@ import FormControlLabel from '@material-ui/core/FormControlLabel'
 import Select from '@material-ui/core/Select'
 import Button from '@material-ui/core/Button'
 import Checkbox from '@material-ui/core/Checkbox'
+import Radio from '@material-ui/core/Radio'
+import RadioGroup from '@material-ui/core/RadioGroup'
+import { Visibility, VisibilityOff } from '@material-ui/icons'
 import Typography from '@material-ui/core/Typography';
 import Modal from '@material-ui/core/Modal'
 import Backdrop from '@material-ui/core/Backdrop'
@@ -18,10 +21,13 @@ import { withMainContext } from '../../context/MainContext'
 import SliderWithInput from '../../components/SliderWithInput'
 import ProjectionItem from '../../components/ProjectionItem'
 import LayerItem from '../../components/LayerItem'
+import ColorSwatchPicker from '../../components/ColorSwatchPicker'
 import { layerTypes } from '../../data/LayerData'
 import AddLayerDialog from './AddLayerDialog'
 import ProjectionsDropdown from './ProjectionsDropdown'
 import AspectRatiosDropdown from './AspectRatiosDropdown'
+
+const backgroundLabels = { image: 'Image', color: 'Color', gradient: 'Gradient' }
 
 class ControlPanel extends React.Component {
     state = {
@@ -44,6 +50,14 @@ class ControlPanel extends React.Component {
     onCheckboxRenderOptionsUpdate = optionName => event => {
       const { updateStateObject } = this.props
       updateStateObject('renderOptions', { [optionName]: event.target.checked })
+    }
+    onBackgroundModeUpdate = (event) => {
+      const { updateStateObject } = this.props
+      updateStateObject('backgroundOptions', { mode: event.target.value })
+    }
+    onBackgroundOptionUpdate = optionName => newValue => {
+      const { updateStateObject } = this.props
+      updateStateObject('backgroundOptions', { [optionName]: newValue })
     }
     onLayerToggleUpdate = layerName => newVisible => {
       const { updateLayerVisibility } = this.props
@@ -203,15 +217,12 @@ class ControlPanel extends React.Component {
       })      
     }
     render() {
-      const { projectionAttributes, renderOptions, downloadOptions, layers, animateOptions } = this.props              
+      const { projectionAttributes, renderOptions, backgroundOptions, downloadOptions, layers, animateOptions } = this.props              
       const { scale, rotateX, rotateY, rotateZ, translateX, translateY, projection } = projectionAttributes
       const { clipToEarthBounds, tileVectors } = renderOptions
       const { animationOptions, addLayerModalOpen, canvasAttributes } = this.state
 
-      const rasterLayers = Object.keys(layers).reduce((acc, k) => { 
-        if (layers[k].type == layerTypes.RASTER) acc[k] = layers[k]
-        return acc
-      }, {})
+      const { mainImage } = layers
       const vectorLayers = Object.keys(layers).reduce((acc, k) => { 
         if (layers[k].type == layerTypes.VECTOR) acc[k] = layers[k]
         return acc
@@ -303,26 +314,49 @@ class ControlPanel extends React.Component {
 
 
           <div className="controls checkboxes">
-            <h1> Custom Image </h1>
-            {/* <Typography variant="body2" style={{ marginBottom: '10px' }}>Set the canvas width and height below, with the full resolution you need for exporting. Then, set the Display percentage to something lower than 100% in order to fit the canvas onto the screen, and achieve faster rendering.</Typography> */}
-            { Object.keys(rasterLayers).map(k => {
-              const l = rasterLayers[k]
-              return (
-                <LayerItem
-                  key={`layer-${k}`}
-                  visible={l.visible}
-                  color={l.style && l.style.color}                                                     
-                  onVisibilityUpdate={this.onLayerToggleUpdate(k)}
-                  onColorChange={this.onLayerColorUpdate(k)}
-                  label={l.displayName}
-                />
-              )
-            })}
-             <Typography variant="body2" style={{ marginBottom: '5px', marginTop: '5px' }}>Upload your own image by dragging and dropping a new one on top of the canvas.</Typography>
-             <FormControlLabel
-                control={ <Checkbox color="default" checked={clipToEarthBounds} onChange={this.onCheckboxRenderOptionsUpdate('clipToEarthBounds')} /> }
-                label="Clip image to Earth bounds"
-              />
+            <h1> Background </h1>
+            <RadioGroup row className="background-mode-options" value={backgroundOptions.mode} onChange={this.onBackgroundModeUpdate}>
+              <FormControlLabel value="image" control={<Radio color="primary" size="small"/>} label="Image"/>
+              <FormControlLabel value="color" control={<Radio color="primary" size="small"/>} label="Color"/>
+              <FormControlLabel value="gradient" control={<Radio color="primary" size="small"/>} label="Gradient"/>
+            </RadioGroup>
+            { mainImage &&
+              <div className="layer-item">
+                <div className="layer-item-label">{ backgroundLabels[backgroundOptions.mode] }</div>
+                <div className="layer-item-controls">
+                  { backgroundOptions.mode == 'color' &&
+                    <ColorSwatchPicker title="Color" color={backgroundOptions.color} onChange={this.onBackgroundOptionUpdate('color')}/>
+                  }
+                  { backgroundOptions.mode == 'gradient' &&
+                    <React.Fragment>
+                      <select
+                        className="background-gradient-direction"
+                        title="Gradient direction"
+                        aria-label="Gradient direction"
+                        value={backgroundOptions.gradientDirection}
+                        onChange={(e) => this.onBackgroundOptionUpdate('gradientDirection')(e.target.value)}
+                      >
+                        <option value="vertical">Vertical</option>
+                        <option value="horizontal">Horizontal</option>
+                        <option value="radial">Radial</option>
+                      </select>
+                      <ColorSwatchPicker title="Start color" color={backgroundOptions.gradientStart} onChange={this.onBackgroundOptionUpdate('gradientStart')}/>
+                      <ColorSwatchPicker title="End color" color={backgroundOptions.gradientEnd} onChange={this.onBackgroundOptionUpdate('gradientEnd')}/>
+                    </React.Fragment>
+                  }
+                  <div className="layer-items-controls-visibility" onClick={() => this.onLayerToggleUpdate('mainImage')(!mainImage.visible)}>
+                    { mainImage.visible ? <Visibility/> : <VisibilityOff/> }
+                  </div>
+                </div>
+              </div>
+            }
+            { backgroundOptions.mode == 'image' &&
+              <Typography variant="body2" style={{ marginBottom: '5px', marginTop: '5px' }}>Upload your own image by dragging and dropping a new one on top of the canvas.</Typography>
+            }
+            <FormControlLabel
+              control={ <Checkbox color="default" checked={clipToEarthBounds} onChange={this.onCheckboxRenderOptionsUpdate('clipToEarthBounds')} /> }
+              label="Clip to Earth bounds"
+            />
           </div>
 
           <div className="controls checkboxes">
@@ -484,6 +518,7 @@ export default withMainContext((context, props) => ({
     canvasAttributes: context.canvasAttributes,
     projectionAttributes: context.projectionAttributes,
     renderOptions: context.renderOptions,
+    backgroundOptions: context.backgroundOptions,
     downloadOptions: context.downloadOptions,
     animateOptions: context.animateOptions,
     layers: context.layers,
