@@ -15,7 +15,7 @@ const useStyles = makeStyles({
   },
 });
 
-export default function InputSlider(props) {
+function InputSlider(props) {
   const valueToPercent = (value) => {
     const { min, max } = props
     return (value - min) / (max - min) * 100
@@ -99,3 +99,6 @@ InputSlider.defaultProps = {
   onValueChange: () => {},
   initialValue: 30
 }
+
+// Drawn again only when its props change: while one slider is dragged, the others stay as they are
+export default React.memo(InputSlider)

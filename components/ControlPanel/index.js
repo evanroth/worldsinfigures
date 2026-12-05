@@ -29,6 +29,27 @@ import AspectRatiosDropdown from './AspectRatiosDropdown'
 
 const backgroundLabels = { image: 'Image', color: 'Color', gradient: 'Gradient' }
 
+// Draws its contents again only when one of `deps` has changed (compared with ===), as React's useMemo
+// does. The panel is drawn again for every change of the map's settings (with a slider: on every
+// move), and redrawing all of it took about 2 ms each time; each section is wrapped in one of these,
+// with everything it shows in `deps`. A value missing from `deps` would show out of date.
+class Memo extends React.Component {
+  shouldComponentUpdate(next) {
+    const { deps } = this.props
+    return next.deps.length !== deps.length || next.deps.some((d, i) => d !== deps[i])
+  }
+  render() {
+    return this.props.children()
+  }
+}
+
+// A handler per key (e.g. per slider), the same function each time, so that it doesn't count as a
+// change for the parts of the panel that are only drawn again when something has changed
+const handlerPerKey = (makeHandler) => {
+  const handlers = {}
+  return (key) => handlers[key] || (handlers[key] = makeHandler(key))
+}
+
 class ControlPanel extends React.Component {
     state = {
       animationOptions: {
@@ -43,38 +64,38 @@ class ControlPanel extends React.Component {
       const { updateStateObject } = this.props
       updateStateObject('projectionAttributes', { projection: event.target.value })
     }
-    onSliderProjectionAttributeUpdate = sliderName => newValue => {
+    onSliderProjectionAttributeUpdate = handlerPerKey(sliderName => newValue => {
       const { updateStateObject } = this.props
       updateStateObject('projectionAttributes', { [sliderName]: newValue })
-    }
-    onCheckboxRenderOptionsUpdate = optionName => event => {
+    })
+    onCheckboxRenderOptionsUpdate = handlerPerKey(optionName => event => {
       const { updateStateObject } = this.props
       updateStateObject('renderOptions', { [optionName]: event.target.checked })
-    }
+    })
     onBackgroundModeUpdate = (event) => {
       const { updateStateObject } = this.props
       updateStateObject('backgroundOptions', { mode: event.target.value })
     }
-    onBackgroundOptionUpdate = optionName => newValue => {
+    onBackgroundOptionUpdate = handlerPerKey(optionName => newValue => {
       const { updateStateObject } = this.props
       updateStateObject('backgroundOptions', { [optionName]: newValue })
-    }
-    onLayerToggleUpdate = layerName => newVisible => {
+    })
+    onLayerToggleUpdate = handlerPerKey(layerName => newVisible => {
       const { updateLayerVisibility } = this.props
       updateLayerVisibility(layerName, newVisible)
-    }
-    onLayerColorUpdate = layerName => newColor => {
+    })
+    onLayerColorUpdate = handlerPerKey(layerName => newColor => {
       const { updateLayerColor } = this.props
       updateLayerColor(layerName, newColor)      
-    }
-    onLayerStyleUpdate = layerName => styleAttributes => {
+    })
+    onLayerStyleUpdate = handlerPerKey(layerName => styleAttributes => {
       const { updateLayerStyle } = this.props
       updateLayerStyle(layerName, styleAttributes)
-    }
-    onDownloadOptionsUpdate = optionName => event => {
+    })
+    onDownloadOptionsUpdate = handlerPerKey(optionName => event => {
       const { updateStateObject } = this.props
       updateStateObject('downloadOptions', { [optionName]: event.target.checked })
-    }
+    })
     onDownloadClick = () => {
       const { onDownload } = this.props
       onDownload()
@@ -106,10 +127,10 @@ class ControlPanel extends React.Component {
         }
       })
     }
-    onExportZipUpdate = optionName => event => {
+    onExportZipUpdate = handlerPerKey(optionName => event => {
       const { updateStateObject } = this.props
       updateStateObject('animateOptions', { [optionName]: event.target.checked })
-    }
+    })
     onCanvasWidthUpdate = (event) => {
       if (event.target.value === this.state.canvasDisplayWidth) return
       const isLocked = this.props.canvasAttributes.canvasRatioLocked
@@ -212,6 +233,9 @@ class ControlPanel extends React.Component {
       })
     }
     componentWillReceiveProps(newProps) {
+      // Only a change of the canvas attributes resets the fields: a new copy every time would also
+      // make the Canvas Dimensions section draw again every time
+      if (newProps.canvasAttributes === this.props.canvasAttributes) return
       this.setState({
         canvasAttributes: { ...newProps.canvasAttributes }
       })      
@@ -230,6 +254,7 @@ class ControlPanel extends React.Component {
 
       return (
         <div className="all-controls-container">
+          <Memo deps={[]}>{() => (
           <div className="controls canvas" style={{ marginTop: '10px' }}>
             {/* <Typography variant="body2" style={{ fontSize: '14pt', marginLeft: '-3px' }}>🏁</Typography> */}
             <h1 style={{ fontSize: '24pt', marginTop: '20px'}}> Worlds In Figures </h1>
@@ -238,6 +263,8 @@ class ControlPanel extends React.Component {
             </div>
             {/* <Typography variant="body2" style={{ fontSize: '14pt', marginTop: '10px', marginLeft: '-3px' }}>🏁</Typography> */}
           </div>          
+          )}</Memo>
+          <Memo deps={[canvasAttributes]}>{() => (
           <div className="controls canvas">
             <h1> Canvas Dimensions</h1>
             <div className="canvas-options">
@@ -285,7 +312,9 @@ class ControlPanel extends React.Component {
               </FormGroup>
             </div>
           </div>
+          )}</Memo>
 
+          <Memo deps={[projectionAttributes]}>{() => (
           <div className="controls sliders">
             <h1> Projection </h1>
             {/* <Typography variant="body2" style={{ marginBottom: '5px' }}>Choose your desired projection from the dropdown below.</Typography> */}
@@ -300,6 +329,7 @@ class ControlPanel extends React.Component {
             <Typography variant="body2" style={{ marginBottom: '10px', marginTop: '10px' }}>Reset the projection settings to their defaults by pressing the button below.</Typography>
             <a href="#" onClick={this.resetProjectionAttributes}> <Button variant="outlined"> Reset Parameters </Button> </a>
           </div>
+          )}</Memo>
 
           {/* <div className="controls rendering">
             <h1> Rendering </h1>
@@ -313,6 +343,7 @@ class ControlPanel extends React.Component {
           </div> */}
 
 
+          <Memo deps={[backgroundOptions, mainImage, clipToEarthBounds]}>{() => (
           <div className="controls checkboxes">
             <h1> Background </h1>
             <RadioGroup row className="background-mode-options" value={backgroundOptions.mode} onChange={this.onBackgroundModeUpdate}>
@@ -358,7 +389,9 @@ class ControlPanel extends React.Component {
               label="Clip to Earth bounds"
             />
           </div>
+          )}</Memo>
 
+          <Memo deps={[layers, tileVectors]}>{() => (
           <div className="controls checkboxes">
             <h1> Visualization </h1>
             <Typography variant="body2" style={{ marginBottom: '10px' }}>Toggle pre-defined vector layers below, or add your own.</Typography>            
@@ -397,7 +430,9 @@ class ControlPanel extends React.Component {
             </FormGroup>   
 
           </div>
+          )}</Memo>
 
+          <Memo deps={[downloadOptions]}>{() => (
           <div className="controls download">
             <h1> Export </h1>
             <div className="download-options">
@@ -425,7 +460,9 @@ class ControlPanel extends React.Component {
               </a>
             </div>
           </div>
+          )}</Memo>
 
+          <Memo deps={[animationOptions, rotateX, rotateY, rotateZ, animateOptions.exportAsZip]}>{() => (
           <div className="controls animate">
             <h1> Animate </h1>
             <div className="animate-options">
@@ -467,7 +504,9 @@ class ControlPanel extends React.Component {
               </a>
             </div>
           </div>
+          )}</Memo>
 
+          <Memo deps={[]}>{() => (<React.Fragment>
           <div className="controls tools">
             <h1> Tools </h1>
             <Typography variant="body2" style={{ marginTop: '10px', marginBottom: '7px' }}>Tool for converting SVG files into the GeoJSON format. This feature is experimental and might not work as expected.</Typography>            
@@ -492,7 +531,9 @@ class ControlPanel extends React.Component {
               <div><Typography variant="body2">Source code available on <a href="https://github.com/CezarMocan/worldsinfigures" target="_blank">Github</a></Typography></div>              
             </div>
           </div>
+          </React.Fragment>)}</Memo>
 
+          <Memo deps={[addLayerModalOpen]}>{() => (
           <Modal
             aria-labelledby="transition-modal-title"
             aria-describedby="transition-modal-description"
@@ -507,6 +548,7 @@ class ControlPanel extends React.Component {
               <AddLayerDialog onClose={this.onAddLayerModalClose}/>
             </Fade>
           </Modal>
+          )}</Memo>
 
         </div>
       )

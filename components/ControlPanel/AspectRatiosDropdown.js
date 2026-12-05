@@ -32,7 +32,7 @@ const aspectRatiosList = [
   { h: null, h: null } // Option for "Custom"
 ]
 
-export default class AspectRatiosDropdown extends React.Component {
+export default class AspectRatiosDropdown extends React.PureComponent {
     onAspectRatioSelectionUpdate = (e) => {
       const { onChange } = this.props
       if (onChange) onChange({ 

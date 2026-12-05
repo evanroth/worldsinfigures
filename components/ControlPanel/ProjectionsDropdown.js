@@ -5,7 +5,8 @@ import FormControl from '@material-ui/core/FormControl'
 import Select from '@material-ui/core/Select'
 import { projectionsList, projectionsMap } from '../../modules/Projections'
 
-export default class ProjectionsDropdown extends React.Component {
+// A PureComponent: the menu's 109 entries are only built again when the projection changes
+export default class ProjectionsDropdown extends React.PureComponent {
     onProjectionSelectionUpdate = (e) => {
       const { onChange } = this.props
       if (onChange) onChange(e)

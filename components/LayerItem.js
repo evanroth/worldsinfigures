@@ -11,7 +11,8 @@ const getColor = (color, opacity) => {
   return color + parseInt(255 * opacity / 100).toString(16).toUpperCase().padStart(2, '0')
 }
 
-export default class LayerItem extends React.Component {
+// Drawn again only when its props change (a PureComponent): a change to one layer leaves the others' rows as they are
+export default class LayerItem extends React.PureComponent {
     state = {
       colorPickerOpen: false,
       strokePickerOpen: false,
