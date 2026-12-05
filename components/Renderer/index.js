@@ -17,12 +17,15 @@ export const getProjectionFromState = (projectionAttributes, canvasAttributes, o
   const { canvasWidth, canvasHeight, canvasTX, canvasTY } = canvasAttributes
   const tX = translateX + (canvasTX || 0)
   const tY = translateY + (canvasTY || 0)
-  const offsetXValue = offsetFactor.x * (2 * Math.PI * scale)
-  const offsetYValue = offsetFactor.y * (Math.PI * scale)
+  // Regional maps are scaled up to show their region (see Projections.js); copies of the map (Repeat
+  // Map) are placed one map-width (or height) of the projection's actual scale apart
+  const projectionScale = scale * projectionsMap[projection].scaleFactor
+  const offsetXValue = offsetFactor.x * (2 * Math.PI * projectionScale)
+  const offsetYValue = offsetFactor.y * (Math.PI * projectionScale)
 
   let proj = projectionsMap[projection].fn()
 
-  if (proj.scale) proj = proj.scale(scale)
+  if (proj.scale) proj = proj.scale(projectionScale)
   if (proj.translate) proj = proj.translate([offsetXValue + canvasWidth / 2 + canvasWidth * (tX - 50) / 50, offsetYValue + canvasHeight / 2 + canvasHeight * (tY - 50) / 50])
   if (proj.rotate) proj = proj.rotate([rotateX, rotateY, rotateZ])
   if (proj.precision) proj = proj.precision(0.01)

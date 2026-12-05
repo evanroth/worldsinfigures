@@ -54,6 +54,13 @@ const excludedProjectionIds = {
 
 const viableProjectionIds = allProjectionIds.filter(id => id.indexOf('Raw') == -1 && !excludedProjectionIds[id])
 
+// Maps of one region, centred on it (they can't be rotated). At the scale a world map is shown at,
+// they showed their region a few dozen pixels across, so the Scale slider is multiplied for them by
+// their own default scale over a world map's (d3 sizes both to fit a 960x500 map): at the same
+// setting, they show their region about as large as the other maps show the world.
+const REGIONAL_PROJECTION_IDS = ['geoAlbersUsa', 'geoModifiedStereographicAlaska', 'geoModifiedStereographicGs48', 'geoModifiedStereographicGs50']
+const WORLD_SCALE = d3.geoEquirectangular().scale()
+
 export const projectionsList = viableProjectionIds.map(p => {
     const displayName = getProjectionDisplayNameFromKey(p)
     return {
@@ -64,7 +71,10 @@ export const projectionsList = viableProjectionIds.map(p => {
         year: getYearForProjection(displayName),        
         fn: projectionFixes[p] || d3GeoProjection[p] || d3[p] // a few with their inverse fixed (see ProjectionFixes.js)
     }
-})
+}).map(p => ({
+    ...p,
+    scaleFactor: REGIONAL_PROJECTION_IDS.includes(p.id) ? p.fn().scale() / WORLD_SCALE : 1
+}))
 
 export const projectionsMap = projectionsList.reduce((acc, val) => {
     acc[val.id] = val
