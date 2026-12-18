@@ -6,17 +6,19 @@ import * as d3 from 'd3'
 // (projection.invert). That is slow: a few hundred nanoseconds per pixel, and much more for
 // projections whose inverse is found by successive approximation (e.g. Winkel Tripel).
 //
-// Only pixels inside the map's outline (the projection's sphere) are worked out; the rest of the
-// canvas gets OUTSIDE_COLOR. Outside its outline, a projection's inverse gives no meaningful point:
-// depending on the projection, the image used to show there as speckles, stripes, smears or a
-// repeat, and working those pixels out took most of the time for the slowest projections.
+// With "Clip to Earth bounds", only pixels inside the map's outline (the projection's sphere) are
+// worked out. Without it, the image carries on past the outline, wherever the projection's inverse
+// gives a point (wholeCanvas): for some projections the image simply continues (e.g. Stereographic),
+// for others it repeats, smears or breaks up into stripes. That is wanted, as part of the picture;
+// it does make the slowest projections slower.
 //
 // Optionally (not exact), the inverse is worked out exactly only on a grid, and positions in between
 // are interpolated from the surrounding grid points. Each grid cell is checked at its centre and the
 // middle of each side: where interpolating would be off by more than TOLERANCE (at the edge of the
 // map, across the date line, near the poles, wherever the projection bends sharply), the cell is
 // split into four and checked again, down to MIN_CELL pixels, below which every pixel is worked out
-// exactly.
+// exactly. The grid is only used inside the outline: outside it, the inverse can jump from one pixel to
+// the next (fine stripes), which the checks would miss.
 
 export const OUTSIDE_COLOR = [242, 242, 252]
 
@@ -114,7 +116,8 @@ const getMapCoverage = (projections, targetWidth, targetHeight, kx, ky, ox, oy) 
 // - exact: work out every pixel exactly, no grid.
 // - canvasClipped: the canvas is clipped to the map's outline. The outside is left transparent and
 //   pixels at the edge are drawn whole: the clip smooths the edge.
-// - wholeCanvas: draw wherever the projection gives a point, outline or not (the old behaviour).
+// - wholeCanvas: the first projection is drawn wherever it gives a point, outline or not. Any other
+//   copies are drawn over that, within their outlines.
 export const projectImageData = (sourceData, projections, context, canvasWidth, canvasHeight, targetWidth = canvasWidth, targetHeight = canvasHeight, { exact = false, canvasClipped = false, wholeCanvas = false } = {}) => {
   if (!Array.isArray(projections)) projections = [projections]
   const target = context.createImageData(targetWidth, targetHeight)
@@ -125,12 +128,13 @@ export const projectImageData = (sourceData, projections, context, canvasWidth, 
   // Pixels of the source image per degree
   const lonScale = canvasWidth / 360, latScale = canvasHeight / 180
 
-  const coverage = wholeCanvas ? null : getMapCoverage(projections, targetWidth, targetHeight, kx, ky, ox, oy)
-  const cover = coverage && coverage.cover
+  const coverage = getMapCoverage(projections, targetWidth, targetHeight, kx, ky, ox, oy)
+  const wholeBox = { index: 0, x0: 0, y0: 0, x1: targetWidth, y1: targetHeight }
+  // The outlines to draw within. null: draw everywhere (for wholeCanvas, until the first projection is done)
+  let cover = (coverage && !wholeCanvas) ? coverage.cover : null
   const owner = coverage && coverage.owner
-  const boxes = coverage ? coverage.boxes : [{ index: 0, x0: 0, y0: 0, x1: targetWidth, y1: targetHeight }]
-  // Edge pixels are blended with the outside colour, unless the canvas clip smooths the edge instead
-  const blendEdges = !!cover && !canvasClipped
+  // Edge pixels are blended with what is around the map, unless the canvas clip smooths the edge instead
+  const blendEdges = !canvasClipped
 
   if (cover && !canvasClipped) {
     const outside = new Uint8ClampedArray([...OUTSIDE_COLOR, 255])
@@ -147,10 +151,18 @@ export const projectImageData = (sourceData, projections, context, canvasWidth, 
   // Pixel i (byte offset) gets colour (r, g, b), c: coverage
   const writeColor = (i, r, g, b, c) => {
     if (c < 255 && blendEdges) {
+      if (!data[i + 3]) {
+        // Nothing drawn around the map here: a see-through edge
+        data[i] = r
+        data[i + 1] = g
+        data[i + 2] = b
+        data[i + 3] = c
+        return
+      }
       const k = c / 255, l = 1 - k
-      data[i] = r * k + OUTSIDE_COLOR[0] * l
-      data[i + 1] = g * k + OUTSIDE_COLOR[1] * l
-      data[i + 2] = b * k + OUTSIDE_COLOR[2] * l
+      data[i] = r * k + data[i] * l
+      data[i + 1] = g * k + data[i + 1] * l
+      data[i + 2] = b * k + data[i + 2] * l
     } else {
       data[i] = r
       data[i + 1] = g
@@ -219,12 +231,6 @@ export const projectImageData = (sourceData, projections, context, canvasWidth, 
     }
   }
 
-  if (exact) {
-    boxes.forEach(b => projectBlock(projections[b.index], b.index, b.x0, b.y0, b.x1, b.y1))
-    fillEdges()
-    return target
-  }
-
   // Whether any pixel of the block is drawn with projection number tile
   const anyDrawn = (tile, x0, y0, x1, y1) => {
     if (!cover) return true
@@ -232,6 +238,15 @@ export const projectImageData = (sourceData, projections, context, canvasWidth, 
       for (let j = y * targetWidth + x0, end = j + x1 - x0; j < end; j++) if (strength(j, tile)) return true
     }
     return false
+  }
+
+  // Whether the block lies entirely inside the outline of projection number tile
+  const allInside = (tile, x0, y0, x1, y1) => {
+    if (!coverage) return false
+    for (let y = y0; y < y1; y++) {
+      for (let j = y * targetWidth + x0, end = j + x1 - x0; j < end; j++) if (coverage.cover[j] < 255 || (owner && owner[j] != tile)) return false
+    }
+    return true
   }
 
   const drawWithGrid = (projection, tile, box) => {
@@ -325,13 +340,33 @@ export const projectImageData = (sourceData, projections, context, canvasWidth, 
     for (let gy = gy0; gy < gy1; gy++) {
       for (let gx = gx0; gx < gx1; gx++) {
         const x0 = gx * CELL, y0 = gy * CELL
-        if (!anyDrawn(tile, x0, y0, Math.min(x0 + CELL, targetWidth), Math.min(y0 + CELL, targetHeight))) continue
+        const x1 = Math.min(x0 + CELL, targetWidth), y1 = Math.min(y0 + CELL, targetHeight)
+        if (!anyDrawn(tile, x0, y0, x1, y1)) continue
+        // Drawing everywhere, and (partly) outside the map: every pixel exactly
+        if (!cover && !allInside(tile, x0, y0, x1, y1)) {
+          projectBlock(projection, tile, x0, y0, x1, y1)
+          continue
+        }
         cell(x0, y0, CELL, corner(gx, gy), corner(gx + 1, gy), corner(gx, gy + 1), corner(gx + 1, gy + 1))
       }
     }
   }
 
-  boxes.forEach(b => drawWithGrid(projections[b.index], b.index, b))
-  fillEdges()
+  const draw = (b) => {
+    if (exact) projectBlock(projections[b.index], b.index, b.x0, b.y0, b.x1, b.y1)
+    else drawWithGrid(projections[b.index], b.index, b)
+  }
+
+  if (wholeCanvas || !coverage) {
+    draw(wholeBox)
+    if (coverage) {
+      // The other copies, over the first one (which is drawn already, its own outline included)
+      cover = coverage.cover
+      coverage.boxes.filter(b => b.index != 0).forEach(draw)
+    }
+  } else {
+    coverage.boxes.forEach(draw)
+  }
+  if (cover) fillEdges()
   return target
 }

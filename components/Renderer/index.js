@@ -146,15 +146,16 @@ export const renderLayersToCanvas = (targetCanvas, bufferCanvas, rasterData, lay
     } else if (rasterData) {
       const width = draft ? draft.width : canvasWidth
       const height = draft ? draft.height : canvasHeight
-      // The image fills the map's outline; with Repeat Map (tiling), each copy of the map (unless the
-      // canvas is clipped to the main one anyway). Where copies overlap, the one listed first shows:
-      // the main one, then those beside it.
+      // Unless clipped to the Earth bounds, the image carries on past the map's outline, over the whole
+      // canvas. With Repeat Map (tiling), each copy of the map gets the image too (unless the canvas is
+      // clipped to the main one anyway). Where copies overlap, the one listed first shows: the main
+      // one, then those beside it.
       const clipped = !!renderOptions.clipToEarthBounds
       const imageProjections = (renderOptions.tileVectors && !clipped)
         ? [...tiledProjections].sort((a, b) => (Math.abs(a.offsetX) + Math.abs(a.offsetY)) - (Math.abs(b.offsetX) + Math.abs(b.offsetY))).map(t => t.p)
         : [mainProjection]
       const t0 = performance.now()
-      const projectedImageData = projectImageData(rasterData, imageProjections, canvasContext, canvasWidth, canvasHeight, width, height, { exact: !IMAGE_GRID, canvasClipped: clipped })
+      const projectedImageData = projectImageData(rasterData, imageProjections, canvasContext, canvasWidth, canvasHeight, width, height, { exact: !IMAGE_GRID, canvasClipped: clipped, wholeCanvas: !clipped })
       rasterStats = { ms: performance.now() - t0, pixels: width * height }
       if (draft) {
         // Its own canvas, sized to the draft (resizing also clears it), so scaling it up doesn't
